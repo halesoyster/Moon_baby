@@ -1,7 +1,7 @@
 # moon_baby — Architecture
 
 **Last updated:** 2026-05-14  
-**Status:** Proof of Concept
+**Status:** Proof of Concept → Sprint 1 active
 
 ---
 
@@ -73,8 +73,11 @@ Parent (voice)
      │         └── System prompt includes: user's baby info, preferred sources,
      │                                      agent persona, recent context
      │
-     ├──→ [Event Store]  ← structured DB (Postgres or DynamoDB)
-     │         └── feeds, sleeps, diapers keyed by user_id + timestamp
+     ├──→ [Supabase / Postgres]  ← structured DB with Row Level Security
+     │         ├── families, members, events, conversations
+     │         ├── family_memory (adaptive memory per family)
+     │         ├── pending_memories (unconfirmed proposals)
+     │         └── detectors, scheduled_reminders, audit_log
      │
      └──→ [Google OAuth]  ← per-user tokens for calendar/email
 ```
@@ -87,8 +90,30 @@ Telegram identifies each conversation by a unique `chat_id`. One bot handles all
 **Agent logic moves out of OpenCLAW**  
 The OpenCLAW dependency is removed. The moon_baby API handles the agent loop directly: build system prompt → call Claude API → parse response → write to event store → return reply. This gives full control over data handling, multi-tenancy, and future model swaps.
 
-**Structured event store**  
-All logged events go into a proper database with a defined schema. This unlocks: historical queries, gap detection, trend analytics, and newsletter generation.
+**Structured event store — Supabase / Postgres**  
+Target database is Postgres hosted on Supabase (free tier through Alpha). All logged events go into a proper schema. Supabase chosen for: managed Postgres, built-in dashboard, and native Row Level Security — no external auth layer needed to enforce family isolation. SQLite was PoC only and is not used in any deployed environment.
+
+**Row Level Security (RLS)**  
+Every table in the database has RLS enabled. The FastAPI middleware sets a Postgres session variable at the start of each request after resolving `chat_id → family_id`. All RLS policies check against this variable. Even if application code has a bug and constructs an unscoped query, Postgres blocks it at the database layer before any data is returned.
+
+```python
+# FastAPI middleware — runs before every request handler
+await db.execute(
+    "SELECT set_config('app.current_family_id', $1, TRUE)",
+    [str(family_id)]
+)
+```
+
+```sql
+-- Example RLS policy (applied to every user-data table)
+CREATE POLICY family_isolation ON events
+    USING (family_id = current_setting('app.current_family_id')::uuid);
+```
+
+The agent never has direct database access. It calls the FastAPI layer, which sets the session variable and then queries. The database enforces the boundary regardless of what query the application constructs.
+
+**Family Adaptive Memory**  
+Each family has a `family_memory.md` file stored in Postgres (`family_memory` table). On every session start, the content is fetched and injected into the agent system prompt immediately after the static persona section. The agent reads it as live context — it knows this family's patterns, preferences, and what has/hasn't worked. See `docs/adaptive-memory.md` for full spec.
 
 ---
 
@@ -165,12 +190,13 @@ Each member has their own conversation thread with the agent, but the agent read
 
 ## Migration Plan: PoC → Alpha
 
-1. **Stand up moon_baby API** — FastAPI (Python) or Express (Node). Single endpoint: `POST /message` receives `{chat_id, text}`.
-2. **Write provisioning script** — adds new user to User Store, triggers Google OAuth flow, registers `chat_id`.
-3. **Port agent prompt** — move system prompt from OpenCLAW into code, parameterized by user profile.
-4. **Migrate to single Telegram bot** — update webhook to point at moon_baby API instead of OpenCLAW.
-5. **Stand up event store** — SQLite for Alpha, Postgres or DynamoDB for Beta.
-6. **Deprecate OpenCLAW** — once event store and API are stable.
+1. **Stand up moon_baby API** — FastAPI (Python). Single endpoint: `POST /message` receives `{chat_id, text}`.
+2. **Provision Supabase** — run `schema.sql` against Supabase Postgres; enable RLS; set up service role key for API.
+3. **Write provisioning script** — adds new family + member to Supabase, registers `chat_id`. (`scripts/provision_user.py` exists; update for Postgres.)
+4. **Port agent prompt** — move system prompt from OpenCLAW into code, parameterized by family profile + `family_memory.md` injection.
+5. **Migrate to single Telegram bot** — update webhook to point at moon_baby API instead of OpenCLAW.
+6. **Stand up `feed_gap` detector** — first adaptive memory detector; runs on schedule, fires Telegram data-freshness message.
+7. **Deprecate OpenCLAW** — once API + Supabase + detector are stable and Hale + Fiona are live on the new stack.
 
 ---
 
