@@ -12,9 +12,12 @@ Architectural rules enforced here:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import subprocess
+import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
@@ -44,6 +47,9 @@ logging.basicConfig(level=logging.INFO)
 
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
+
+WHISPER_CLI = os.environ.get("WHISPER_CLI", "whisper-cli")
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "/usr/local/share/whisper-cpp/ggml-base.en.bin")
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +105,49 @@ async def send_telegram_message_with_buttons(
         )
         r.raise_for_status()
         return r.json()
+
+
+async def transcribe_voice(file_id: str) -> str | None:
+    """
+    Download a Telegram voice note and transcribe it with whisper-cli.
+    Returns the transcript string, or None if transcription fails.
+    """
+    # 1. Get the file path from Telegram
+    async with httpx.AsyncClient() as client:
+        r = await client.get(f"{TELEGRAM_API}/getFile", params={"file_id": file_id})
+        r.raise_for_status()
+        file_path = r.json()["result"]["file_path"]
+
+        # 2. Download the OGG file into a temp file
+        audio_url = f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_path}"
+        audio_r = await client.get(audio_url)
+        audio_r.raise_for_status()
+
+    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
+        f.write(audio_r.content)
+        tmp_path = f.name
+
+    try:
+        # 3. Transcribe with whisper-cli — runs in a thread to avoid blocking
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [WHISPER_CLI, "-m", WHISPER_MODEL, "-f", tmp_path, "--no-prints", "-nt"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        transcript = result.stdout.strip()
+        if not transcript and result.stderr:
+            log.warning("whisper-cli stderr: %s", result.stderr[:200])
+        return transcript or None
+    except FileNotFoundError:
+        log.warning("whisper-cli not found — voice notes not supported in this environment")
+        return None
+    except subprocess.TimeoutExpired:
+        log.warning("whisper-cli timed out for file %s", file_id)
+        return None
+    finally:
+        os.unlink(tmp_path)
 
 
 async def answer_callback_query(callback_query_id: str, text: str = "") -> None:
@@ -190,6 +239,18 @@ async def telegram_webhook(request: Request) -> dict:
 
     chat_id = str(message["chat"]["id"])
     text = message.get("text", "").strip()
+
+    # Handle voice notes via whisper-cli transcription
+    if not text and "voice" in message:
+        file_id = message["voice"]["file_id"]
+        transcript = await transcribe_voice(file_id)
+        if transcript:
+            text = transcript
+            log.info("Transcribed voice note for chat %s: %s", chat_id, text[:80])
+        else:
+            await send_telegram_message(chat_id, "Sorry, I couldn't transcribe that voice note. Try typing it instead.")
+            return {"ok": True}
+
     if not text:
         return {"ok": True}
 
