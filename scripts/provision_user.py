@@ -3,16 +3,16 @@
 moon_baby — User Provisioning Script
 
 Interactively onboards a new family: creates Family and Member records
-in the database, then prints next steps for the founder.
+in Supabase, seeds detectors and family_memory, then prints next steps.
 
 Usage:
     python scripts/provision_user.py
 
 Requirements:
-    pip install pydantic>=2.0
+    pip install -r requirements.txt
 
-Environment variables (set before running):
-    MOONBABY_DB_PATH   Path to the SQLite database (default: moonbaby.db)
+Environment variables (copy .env.example → .env and fill in):
+    SUPABASE_URL, SUPABASE_SERVICE_KEY, SUPABASE_DB_URL
 
 This script is designed to be run by the founder during Friends & Family Alpha.
 Before Beta, this flow will be replaced by a self-serve onboarding API endpoint.
@@ -20,18 +20,22 @@ Before Beta, this flow will be replaced by a self-serve onboarding API endpoint.
 
 import json
 import os
-import sqlite3
 import sys
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Optional
+
+import asyncpg
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
 
-DB_PATH = os.environ.get("MOONBABY_DB_PATH", "moonbaby.db")
+SUPABASE_DB_URL = os.environ.get("SUPABASE_DB_URL", "")
 
 VALID_SOURCES = {
     "1": "AAP",
@@ -150,13 +154,18 @@ def prompt_multi_choice(label: str, options: dict, default: str = "1") -> list[s
     return selected if selected else [options[default]]
 
 
-def get_db() -> sqlite3.Connection:
-    if not os.path.exists(DB_PATH):
-        print(f"\n  ❌  Database not found at: {DB_PATH}")
-        print(f"      Run the schema migration first:")
-        print(f"      sqlite3 {DB_PATH} < data/schema.sql\n")
-        sys.exit(1)
-    return sqlite3.connect(DB_PATH)
+DEFAULT_DETECTORS = [
+    {"detector_id": "feed_gap",       "threshold_value": 4.0},
+    {"detector_id": "feed_count_eod", "threshold_value": 8.0},
+    {"detector_id": "diaper_wet_low", "threshold_value": 6.0},
+    {"detector_id": "awake_window",   "threshold_value": 1.5},
+    {"detector_id": "vitamin_d",      "threshold_value": None},
+    {"detector_id": "vitamin_k",      "threshold_value": None},
+    {"detector_id": "data_freshness", "threshold_value": 3.0},
+]
+
+VITAMIN_DETECTORS = {"vitamin_d", "vitamin_k"}
+VITAMIN_FEEDING_MODES = {"breastfeeding_only", "combo"}
 
 
 # ---------------------------------------------------------------------------
@@ -224,52 +233,114 @@ def collect_member_info(family_id: str, label: str = "Primary Caregiver") -> dic
     }
 
 
-def write_to_db(family: dict, members: list[dict]) -> None:
-    now = datetime.utcnow().isoformat()
-    conn = get_db()
-    cur  = conn.cursor()
+async def write_to_db(family: dict, members: list[dict]) -> None:
+    if not SUPABASE_DB_URL:
+        print("\n  ❌  SUPABASE_DB_URL is not set. Copy .env.example to .env and fill it in.\n")
+        sys.exit(1)
 
-    cur.execute("""
-        INSERT INTO families
-            (family_id, baby_name, baby_dob, agent_name, persona_tone,
-             preferred_sources, newsletter_frequency, alert_threshold_hours,
-             feeding_mode, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        family["family_id"], family["baby_name"], family["baby_dob"],
-        family["agent_name"], family["persona_tone"], family["preferred_sources"],
-        family["newsletter_frequency"], family["alert_threshold_hours"],
-        family["feeding_mode"], now, now,
-    ))
+    now = datetime.now(timezone.utc)
+    conn = await asyncpg.connect(SUPABASE_DB_URL)
 
-    # Auto-provision recommended reminders based on feeding mode
-    suggested = FEEDING_MODE_REMINDERS.get(family["feeding_mode"], [])
-    for r in suggested:
-        cur.execute("""
-            INSERT INTO scheduled_reminders
-                (reminder_id, family_id, reminder_type, name, frequency, notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            str(uuid.uuid4()), family["family_id"],
-            "medication" if "drops" in r["name"].lower() else "daily_summary" if "summary" in r["name"].lower() else "weekly_newsletter",
-            r["name"], r["frequency"], r.get("notes"), now,
-        ))
+    try:
+        async with conn.transaction():
+            # Insert family
+            await conn.execute(
+                """
+                INSERT INTO families
+                    (family_id, baby_name, baby_dob, agent_name, persona_tone,
+                     preferred_sources, newsletter_frequency, alert_threshold_hours,
+                     feeding_mode, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11)
+                """,
+                uuid.UUID(family["family_id"]),
+                family["baby_name"],
+                date.fromisoformat(family["baby_dob"]),
+                family["agent_name"],
+                family["persona_tone"],
+                family["preferred_sources"],  # already JSON string
+                family["newsletter_frequency"],
+                family["alert_threshold_hours"],
+                family["feeding_mode"],
+                now,
+                now,
+            )
 
-    for m in members:
-        cur.execute("""
-            INSERT INTO members
-                (member_id, family_id, chat_id, name, role, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (m["member_id"], m["family_id"], m["chat_id"], m["name"], m["role"], now))
+            # Seed detectors — enable vitamin detectors only for breastfeeding modes
+            feeding_mode = family["feeding_mode"]
+            for det in DEFAULT_DETECTORS:
+                if det["detector_id"] in VITAMIN_DETECTORS and feeding_mode not in VITAMIN_FEEDING_MODES:
+                    enabled = False
+                else:
+                    enabled = True
+                await conn.execute(
+                    """
+                    INSERT INTO detectors (detector_id, family_id, enabled, threshold_value)
+                    VALUES ($1, $2, $3, $4)
+                    """,
+                    det["detector_id"],
+                    uuid.UUID(family["family_id"]),
+                    enabled,
+                    det["threshold_value"],
+                )
 
-    # Audit log entry
-    cur.execute("""
-        INSERT INTO audit_log (log_id, family_id, action, new_value, created_at)
-        VALUES (?, ?, 'provision_family', ?, ?)
-    """, (str(uuid.uuid4()), family["family_id"], family["baby_name"], now))
+            # Seed empty family_memory row
+            await conn.execute(
+                "INSERT INTO family_memory (family_id, content) VALUES ($1, '')",
+                uuid.UUID(family["family_id"]),
+            )
 
-    conn.commit()
-    conn.close()
+            # Auto-provision reminders based on feeding mode
+            suggested = FEEDING_MODE_REMINDERS.get(family["feeding_mode"], [])
+            for r in suggested:
+                if "drops" in r["name"].lower():
+                    reminder_type = "medication"
+                elif "summary" in r["name"].lower():
+                    reminder_type = "daily_summary"
+                else:
+                    reminder_type = "weekly_newsletter"
+                await conn.execute(
+                    """
+                    INSERT INTO scheduled_reminders
+                        (reminder_id, family_id, reminder_type, name, frequency, notes, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    """,
+                    uuid.uuid4(),
+                    uuid.UUID(family["family_id"]),
+                    reminder_type,
+                    r["name"],
+                    r["frequency"],
+                    r.get("notes"),
+                    now,
+                )
+
+            # Insert members
+            for m in members:
+                await conn.execute(
+                    """
+                    INSERT INTO members (member_id, family_id, chat_id, name, role, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    """,
+                    uuid.UUID(m["member_id"]),
+                    uuid.UUID(m["family_id"]),
+                    m["chat_id"],
+                    m["name"],
+                    m["role"],
+                    now,
+                )
+
+            # Audit log
+            await conn.execute(
+                """
+                INSERT INTO audit_log (log_id, family_id, action, new_value, created_at)
+                VALUES ($1, $2, 'provision_family', $3, $4)
+                """,
+                uuid.uuid4(),
+                uuid.UUID(family["family_id"]),
+                family["baby_name"],
+                now,
+            )
+    finally:
+        await conn.close()
 
 
 def print_summary(family: dict, members: list[dict]) -> None:
@@ -298,7 +369,9 @@ def print_next_steps(family: dict, members: list[dict]) -> None:
     agent_name = family["agent_name"]
     baby_name  = family["baby_name"]
     print(f"\n✅  Provisioned successfully!")
-    print(f"   family_id: {family['family_id']}")
+    print(f"   family_id:  {family['family_id']}")
+    for m in members:
+        print(f"   member_id:  {m['member_id']}  ({m['name']})")
     print(f"\n📋  Next steps:")
     print(f"   1. Update onboarding/user-tracker.csv with this family")
     print(f"   2. Tell caregivers to message the bot on Telegram")
@@ -315,10 +388,10 @@ def print_next_steps(family: dict, members: list[dict]) -> None:
 # Main
 # ---------------------------------------------------------------------------
 
-def main() -> None:
+async def _run() -> None:
     print("\n🌙  moon_baby — New User Provisioning")
     print("─" * 50)
-    print(f"  Database: {DB_PATH}\n")
+    print(f"  Supabase: {os.environ.get('SUPABASE_URL', '(SUPABASE_URL not set)')}\n")
 
     family  = collect_family_info()
     members = [collect_member_info(family["family_id"], "Primary Caregiver")]
@@ -334,8 +407,13 @@ def main() -> None:
         print("\n  Aborted — no changes made.\n")
         sys.exit(0)
 
-    write_to_db(family, members)
+    await write_to_db(family, members)
     print_next_steps(family, members)
+
+
+def main() -> None:
+    import asyncio
+    asyncio.run(_run())
 
 
 if __name__ == "__main__":
