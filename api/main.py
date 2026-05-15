@@ -107,29 +107,50 @@ async def send_telegram_message_with_buttons(
         return r.json()
 
 
-async def transcribe_voice(file_id: str) -> str | None:
-    """
-    Download a Telegram voice note and transcribe it with whisper-cli.
-    Returns the transcript string, or None if transcription fails.
-    """
-    # 1. Get the file path from Telegram
+async def _download_voice(file_id: str) -> bytes:
+    """Download a Telegram voice note and return raw bytes."""
     async with httpx.AsyncClient() as client:
         r = await client.get(f"{TELEGRAM_API}/getFile", params={"file_id": file_id})
         r.raise_for_status()
         file_path = r.json()["result"]["file_path"]
-
-        # 2. Download the OGG file into a temp file
         audio_url = f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_path}"
         audio_r = await client.get(audio_url)
         audio_r.raise_for_status()
+        return audio_r.content
 
+
+async def _transcribe_via_openai(audio_bytes: bytes) -> str | None:
+    """Transcribe audio using OpenAI Whisper API. Requires OPENAI_API_KEY."""
+    openai_key = os.environ.get("OPENAI_API_KEY")
+    if not openai_key:
+        return None
+
+    try:
+        import openai
+    except ImportError:
+        log.warning("openai package not installed — skipping OpenAI transcription")
+        return None
+
+    client = openai.AsyncOpenAI(api_key=openai_key)
+    try:
+        response = await client.audio.transcriptions.create(
+            model="whisper-1",
+            file=("voice.oga", audio_bytes, "audio/ogg"),
+        )
+        return response.text.strip() or None
+    except Exception as e:
+        log.warning("OpenAI transcription failed: %s", e)
+        return None
+
+
+async def _transcribe_via_whisper_cli(audio_bytes: bytes) -> str | None:
+    """Transcribe audio using local whisper-cli + ffmpeg. Local dev only."""
     with tempfile.NamedTemporaryFile(suffix=".oga", delete=False) as f:
-        f.write(audio_r.content)
+        f.write(audio_bytes)
         oga_path = f.name
 
     wav_path = oga_path.replace(".oga", ".wav")
     try:
-        # 3. Convert OGA (Opus) → WAV via ffmpeg
         ffmpeg = os.environ.get("FFMPEG", "/opt/homebrew/bin/ffmpeg")
         conv = await asyncio.to_thread(
             subprocess.run,
@@ -138,10 +159,8 @@ async def transcribe_voice(file_id: str) -> str | None:
             timeout=30,
         )
         if conv.returncode != 0:
-            log.warning("ffmpeg conversion failed: %s", conv.stderr[:200])
             return None
 
-        # 4. Transcribe WAV with whisper-cli
         result = await asyncio.to_thread(
             subprocess.run,
             [WHISPER_CLI, "-m", WHISPER_MODEL, "-f", wav_path, "-np", "-nt"],
@@ -150,18 +169,11 @@ async def transcribe_voice(file_id: str) -> str | None:
             timeout=60,
         )
         if result.returncode != 0:
-            log.warning("whisper-cli failed (rc=%d): %s", result.returncode, result.stderr[:200])
             return None
         import re
         transcript = re.sub(r"\[\d{2}:\d{2}:\d{2}\.\d{3} --> \d{2}:\d{2}:\d{2}\.\d{3}\]", "", result.stdout)
-        transcript = transcript.strip()
-        log.info("whisper transcript: %r", transcript[:100])
-        return transcript or None
-    except FileNotFoundError as e:
-        log.warning("Missing binary: %s — voice notes not supported in this environment", e)
-        return None
-    except subprocess.TimeoutExpired:
-        log.warning("Transcription timed out for file %s", file_id)
+        return transcript.strip() or None
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
     finally:
         for p in (oga_path, wav_path):
@@ -169,6 +181,33 @@ async def transcribe_voice(file_id: str) -> str | None:
                 os.unlink(p)
             except FileNotFoundError:
                 pass
+
+
+async def transcribe_voice(file_id: str) -> str | None:
+    """
+    Transcribe a Telegram voice note.
+    Tier 1 (prod + local): Claude API — no local binaries required.
+    Tier 2 (local fallback): whisper-cli + ffmpeg.
+    """
+    try:
+        audio_bytes = await _download_voice(file_id)
+    except Exception as e:
+        log.warning("Failed to download voice note %s: %s", file_id, e)
+        return None
+
+    # Try OpenAI Whisper API first (prod)
+    transcript = await _transcribe_via_openai(audio_bytes)
+    if transcript:
+        log.info("OpenAI transcript: %r", transcript[:100])
+        return transcript
+
+    # Fall back to whisper-cli for local dev
+    transcript = await _transcribe_via_whisper_cli(audio_bytes)
+    if transcript:
+        log.info("whisper-cli transcript: %r", transcript[:100])
+        return transcript
+
+    return None
 
 
 async def answer_callback_query(callback_query_id: str, text: str = "") -> None:
