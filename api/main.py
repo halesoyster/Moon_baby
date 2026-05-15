@@ -48,7 +48,7 @@ logging.basicConfig(level=logging.INFO)
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
 
-WHISPER_CLI = os.environ.get("WHISPER_CLI", "whisper-cli")
+WHISPER_CLI = os.environ.get("WHISPER_CLI", "/opt/homebrew/bin/whisper-cli")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "/usr/local/share/whisper-cpp/ggml-base.en.bin")
 
 
@@ -123,31 +123,52 @@ async def transcribe_voice(file_id: str) -> str | None:
         audio_r = await client.get(audio_url)
         audio_r.raise_for_status()
 
-    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
+    with tempfile.NamedTemporaryFile(suffix=".oga", delete=False) as f:
         f.write(audio_r.content)
-        tmp_path = f.name
+        oga_path = f.name
 
+    wav_path = oga_path.replace(".oga", ".wav")
     try:
-        # 3. Transcribe with whisper-cli — runs in a thread to avoid blocking
+        # 3. Convert OGA (Opus) → WAV via ffmpeg
+        ffmpeg = os.environ.get("FFMPEG", "/opt/homebrew/bin/ffmpeg")
+        conv = await asyncio.to_thread(
+            subprocess.run,
+            [ffmpeg, "-y", "-i", oga_path, "-ar", "16000", "-ac", "1", wav_path],
+            capture_output=True,
+            timeout=30,
+        )
+        if conv.returncode != 0:
+            log.warning("ffmpeg conversion failed: %s", conv.stderr[:200])
+            return None
+
+        # 4. Transcribe WAV with whisper-cli
         result = await asyncio.to_thread(
             subprocess.run,
-            [WHISPER_CLI, "-m", WHISPER_MODEL, "-f", tmp_path, "--no-prints", "-nt"],
+            [WHISPER_CLI, "-m", WHISPER_MODEL, "-f", wav_path, "-np", "-nt"],
             capture_output=True,
             text=True,
             timeout=60,
         )
-        transcript = result.stdout.strip()
-        if not transcript and result.stderr:
-            log.warning("whisper-cli stderr: %s", result.stderr[:200])
+        if result.returncode != 0:
+            log.warning("whisper-cli failed (rc=%d): %s", result.returncode, result.stderr[:200])
+            return None
+        import re
+        transcript = re.sub(r"\[\d{2}:\d{2}:\d{2}\.\d{3} --> \d{2}:\d{2}:\d{2}\.\d{3}\]", "", result.stdout)
+        transcript = transcript.strip()
+        log.info("whisper transcript: %r", transcript[:100])
         return transcript or None
-    except FileNotFoundError:
-        log.warning("whisper-cli not found — voice notes not supported in this environment")
+    except FileNotFoundError as e:
+        log.warning("Missing binary: %s — voice notes not supported in this environment", e)
         return None
     except subprocess.TimeoutExpired:
-        log.warning("whisper-cli timed out for file %s", file_id)
+        log.warning("Transcription timed out for file %s", file_id)
         return None
     finally:
-        os.unlink(tmp_path)
+        for p in (oga_path, wav_path):
+            try:
+                os.unlink(p)
+            except FileNotFoundError:
+                pass
 
 
 async def answer_callback_query(callback_query_id: str, text: str = "") -> None:
