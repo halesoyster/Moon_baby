@@ -1,0 +1,205 @@
+"""
+moon_baby — RLS isolation test
+
+Verifies that Postgres Row Level Security enforces family isolation.
+Creates two test families, writes data for each, then confirms that
+querying under one family's RLS context returns zero rows for the other.
+
+Runs against the real Supabase instance. Test data is cleaned up after.
+
+Usage:
+    pytest tests/test_rls.py -v
+"""
+
+from __future__ import annotations
+
+import os
+import ssl
+import uuid
+from datetime import date, datetime, timezone
+
+import asyncpg
+import pytest
+from dotenv import load_dotenv
+
+load_dotenv()
+
+SUPABASE_DB_URL = os.environ.get("SUPABASE_DB_URL", "")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+async def make_conn() -> asyncpg.Connection:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return await asyncpg.connect(SUPABASE_DB_URL, ssl=ctx)
+
+
+async def set_rls(conn: asyncpg.Connection, family_id: str) -> None:
+    await conn.execute(
+        "SELECT set_config('app.current_family_id', $1, TRUE)", family_id
+    )
+
+
+# ---------------------------------------------------------------------------
+# Module-scoped test data — created once, cleaned up after all tests
+# ---------------------------------------------------------------------------
+
+FAM_A = str(uuid.uuid4())
+FAM_B = str(uuid.uuid4())
+MEM_A = str(uuid.uuid4())
+MEM_B = str(uuid.uuid4())
+
+
+@pytest.fixture(scope="module", autouse=True)
+async def seed_and_cleanup():
+    """Insert two isolated test families; clean up after module."""
+    conn = await make_conn()
+    now = datetime.now(timezone.utc)
+    today = date.today()
+
+    for fam_id in (FAM_A, FAM_B):
+        await conn.execute(
+            """
+            INSERT INTO families
+                (family_id, baby_name, baby_dob, agent_name, persona_tone,
+                 feeding_mode, alert_threshold_hours, created_at, updated_at)
+            VALUES ($1, $2, $3, 'TestLuna', 'warm_encouraging',
+                    'breastfeeding_only', 4, $4, $4)
+            """,
+            uuid.UUID(fam_id), f"TestBaby-{fam_id[:6]}", today, now,
+        )
+        await conn.execute(
+            "INSERT INTO family_memory (family_id, content) VALUES ($1, '')",
+            uuid.UUID(fam_id),
+        )
+
+    for fam_id, mem_id in ((FAM_A, MEM_A), (FAM_B, MEM_B)):
+        await conn.execute(
+            """
+            INSERT INTO members (member_id, family_id, chat_id, name, role, created_at)
+            VALUES ($1, $2, $3, $4, 'parent', $5)
+            """,
+            uuid.UUID(mem_id), uuid.UUID(fam_id),
+            f"test_chat_{fam_id[:8]}", f"TestUser-{fam_id[:6]}", now,
+        )
+        await conn.execute(
+            """
+            INSERT INTO conversations (family_id, member_id, role, content, created_at)
+            VALUES ($1, $2, 'user', 'rls test message', $3)
+            """,
+            uuid.UUID(fam_id), uuid.UUID(mem_id), now,
+        )
+
+    await conn.close()
+
+    yield  # tests run here
+
+    # Cleanup — cascade delete via FK
+    conn = await make_conn()
+    for fam_id in (FAM_A, FAM_B):
+        await conn.execute(
+            "DELETE FROM families WHERE family_id = $1", uuid.UUID(fam_id)
+        )
+    await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Tests — each gets its own connection
+# ---------------------------------------------------------------------------
+
+async def test_family_sees_own_data():
+    """Each family can see its own rows."""
+    conn = await make_conn()
+    try:
+        await set_rls(conn, FAM_A)
+
+        rows = await conn.fetch(
+            "SELECT family_id FROM families WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 1, "Family A should see its own families row"
+
+        rows = await conn.fetch(
+            "SELECT member_id FROM members WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 1, "Family A should see its own member"
+
+        rows = await conn.fetch(
+            "SELECT message_id FROM conversations WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 1, "Family A should see its own conversation"
+    finally:
+        await conn.close()
+
+
+async def test_family_a_cannot_see_family_b():
+    """Under Family A's RLS context, Family B's data is invisible."""
+    conn = await make_conn()
+    try:
+        await set_rls(conn, FAM_A)
+
+        rows = await conn.fetch(
+            "SELECT family_id FROM families WHERE family_id = $1", uuid.UUID(FAM_B)
+        )
+        assert len(rows) == 0, "Family A must NOT see Family B's families row"
+
+        rows = await conn.fetch(
+            "SELECT member_id FROM members WHERE family_id = $1", uuid.UUID(FAM_B)
+        )
+        assert len(rows) == 0, "Family A must NOT see Family B's members"
+
+        rows = await conn.fetch(
+            "SELECT message_id FROM conversations WHERE family_id = $1", uuid.UUID(FAM_B)
+        )
+        assert len(rows) == 0, "Family A must NOT see Family B's conversations"
+
+        rows = await conn.fetch(
+            "SELECT family_id FROM family_memory WHERE family_id = $1", uuid.UUID(FAM_B)
+        )
+        assert len(rows) == 0, "Family A must NOT see Family B's family_memory"
+    finally:
+        await conn.close()
+
+
+async def test_family_b_cannot_see_family_a():
+    """Under Family B's RLS context, Family A's data is invisible."""
+    conn = await make_conn()
+    try:
+        await set_rls(conn, FAM_B)
+
+        rows = await conn.fetch(
+            "SELECT family_id FROM families WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 0, "Family B must NOT see Family A's families row"
+
+        rows = await conn.fetch(
+            "SELECT member_id FROM members WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 0, "Family B must NOT see Family A's members"
+
+        rows = await conn.fetch(
+            "SELECT message_id FROM conversations WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 0, "Family B must NOT see Family A's conversations"
+    finally:
+        await conn.close()
+
+
+async def test_unknown_family_id_returns_no_rows():
+    """
+    With an unknown family_id as RLS context, all queries return 0 rows.
+    Simulates a bug where set_rls_context() passes a wrong/missing ID.
+    """
+    conn = await make_conn()
+    try:
+        await set_rls(conn, str(uuid.uuid4()))
+
+        rows = await conn.fetch(
+            "SELECT family_id FROM families WHERE family_id = $1", uuid.UUID(FAM_A)
+        )
+        assert len(rows) == 0, "Unknown RLS context must return 0 rows"
+    finally:
+        await conn.close()
