@@ -49,9 +49,15 @@ async def get_conn() -> AsyncGenerator[asyncpg.Connection, None]:
 
 
 async def resolve_family(chat_id: str, conn: asyncpg.Connection) -> tuple[str, str]:
-    """Return (family_id, member_id) for a Telegram chat_id. Raises if unknown."""
+    """
+    Return (family_id, member_id) for a Telegram chat_id. Raises if unknown.
+
+    Goes through the SECURITY DEFINER function `resolve_family_by_chat_id` so
+    the lookup works before the RLS context is set. The function runs as its
+    owner (postgres) and is the only sanctioned RLS bypass in the request path.
+    """
     row = await conn.fetchrow(
-        "SELECT member_id, family_id FROM members WHERE chat_id = $1 AND active = TRUE",
+        "SELECT family_id, member_id FROM resolve_family_by_chat_id($1)",
         chat_id,
     )
     if not row:

@@ -1,0 +1,6 @@
+# Development / test dependencies — not needed in production.
+# Install on top of requirements.txt:
+#   pip install -r requirements.txt -r requirements-dev.txt
+
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

@@ -323,3 +323,56 @@ CREATE INDEX idx_audit_family_time ON audit_log(family_id, created_at DESC);
 -- Detector IDs: feed_gap | feed_count_eod | diaper_wet_low |
 --               awake_window | vitamin_d | vitamin_k | data_freshness
 -- ============================================================
+
+
+-- ============================================================
+-- APP ROLE — RLS enforcement
+-- The webhook connects as `postgres` (superuser, BYPASSRLS) but
+-- switches to `moon_baby_app` at the start of every request via
+-- SET LOCAL ROLE. moon_baby_app has no BYPASSRLS, so the policies
+-- above are actually enforced. The role is NOLOGIN — it can only
+-- be assumed via SET ROLE from a connection authenticated as
+-- another role.
+--
+-- See api/middleware.py and docs/issues/rls-enforcement.md.
+-- ============================================================
+
+CREATE ROLE moon_baby_app NOLOGIN;
+
+GRANT USAGE ON SCHEMA public TO moon_baby_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO moon_baby_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO moon_baby_app;
+
+-- The connecting role needs membership in moon_baby_app to SET ROLE
+-- into it. On Supabase, `postgres` is not a true superuser, so this
+-- explicit grant is required.
+GRANT moon_baby_app TO postgres;
+
+
+-- ============================================================
+-- resolve_family_by_chat_id — pre-RLS lookup
+-- The Telegram chat_id → family_id mapping has to happen BEFORE
+-- the RLS context is set (we need family_id to set the context).
+-- SECURITY DEFINER lets this one function execute as its owner
+-- (postgres, BYPASSRLS) so the lookup works under moon_baby_app.
+-- It only returns the row matching the supplied chat_id, which
+-- by definition is the requesting user's own row.
+--
+-- This is the ONLY sanctioned bypass of RLS in the request path.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION resolve_family_by_chat_id(p_chat_id TEXT)
+RETURNS TABLE(family_id UUID, member_id UUID)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT family_id, member_id
+    FROM members
+    WHERE chat_id = p_chat_id AND active = TRUE
+    LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION resolve_family_by_chat_id(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION resolve_family_by_chat_id(TEXT) TO moon_baby_app;

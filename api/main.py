@@ -316,54 +316,61 @@ async def telegram_webhook(request: Request) -> dict:
 
     try:
         async for conn in get_conn():
-            # 1. Resolve family — no RLS needed for this lookup (chat_id is PK-like)
-            family_id, member_id = await resolve_family(chat_id, conn)
+            # Wrap the whole DB block in a transaction so SET LOCAL ROLE
+            # and set_config(..., TRUE) inside set_rls_context() persist
+            # across queries. On commit, both auto-discard and the pooled
+            # connection returns to postgres role.
+            async with conn.transaction():
+                # 1. Resolve family — uses SECURITY DEFINER function so it
+                #    works before RLS context is set.
+                family_id, member_id = await resolve_family(chat_id, conn)
 
-            # 2. Set RLS context — all subsequent queries scoped to this family
-            await set_rls_context(conn, family_id)
+                # 2. Set RLS context — subsequent queries run as moon_baby_app
+                #    and are filtered by the family_isolation policies.
+                await set_rls_context(conn, family_id)
 
-            # 3. Load family profile, member, memory, history
-            family_row = await _load_family_row(family_id, conn)
-            member_row = await _load_member_row(member_id, conn)
-            family_memory = await load_family_memory(family_id, conn)
-            history = await load_conversation_history(member_id, conn)
-            reminder_rows = await _load_active_reminders(family_id, conn)
+                # 3. Load family profile, member, memory, history
+                family_row = await _load_family_row(family_id, conn)
+                member_row = await _load_member_row(member_id, conn)
+                family_memory = await load_family_memory(family_id, conn)
+                history = await load_conversation_history(member_id, conn)
+                reminder_rows = await _load_active_reminders(family_id, conn)
 
-            family = _row_to_family(family_row)
-            member = _row_to_member(member_row)
+                family = _row_to_family(family_row)
+                member = _row_to_member(member_row)
 
-            # 4. Build system prompt
-            from data.models import ScheduledReminder, ReminderType, ReminderFrequency
-            reminders = []
-            for r in reminder_rows:
-                try:
-                    reminders.append(ScheduledReminder(
-                        reminder_id=str(r["reminder_id"]),
-                        family_id=str(r["family_id"]),
-                        reminder_type=ReminderType(r["reminder_type"]),
-                        name=r["name"],
-                        frequency=ReminderFrequency(r["frequency"]),
-                        time_of_day=r.get("time_of_day"),
-                        day_of_week=r.get("day_of_week"),
-                        active=r["active"],
-                        notes=r.get("notes"),
-                    ))
-                except Exception:
-                    pass  # skip any reminder with unexpected enum values
+                # 4. Build system prompt
+                from data.models import ScheduledReminder, ReminderType, ReminderFrequency
+                reminders = []
+                for r in reminder_rows:
+                    try:
+                        reminders.append(ScheduledReminder(
+                            reminder_id=str(r["reminder_id"]),
+                            family_id=str(r["family_id"]),
+                            reminder_type=ReminderType(r["reminder_type"]),
+                            name=r["name"],
+                            frequency=ReminderFrequency(r["frequency"]),
+                            time_of_day=r.get("time_of_day"),
+                            day_of_week=r.get("day_of_week"),
+                            active=r["active"],
+                            notes=r.get("notes"),
+                        ))
+                    except Exception:
+                        pass  # skip any reminder with unexpected enum values
 
-            system_prompt = build_system_prompt(
-                family=family,
-                member=member,
-                family_memory_content=family_memory,
-                active_reminders=reminders if reminders else None,
-            )
+                system_prompt = build_system_prompt(
+                    family=family,
+                    member=member,
+                    family_memory_content=family_memory,
+                    active_reminders=reminders if reminders else None,
+                )
 
-            # 5. Call Claude
-            reply = await run_agent(system_prompt, history, text)
+                # 5. Call Claude
+                reply = await run_agent(system_prompt, history, text)
 
-            # 6. Persist both sides of the exchange
-            await save_message(family_id, member_id, "user", text, conn)
-            await save_message(family_id, member_id, "assistant", reply, conn)
+                # 6. Persist both sides of the exchange
+                await save_message(family_id, member_id, "user", text, conn)
+                await save_message(family_id, member_id, "assistant", reply, conn)
 
     except ValueError as e:
         log.warning("Webhook error: %s", e)
@@ -404,14 +411,14 @@ async def _handle_callback(cq: dict) -> None:
 async def _dismiss_pending_memory(pending_id: str, chat_id: str) -> None:
     try:
         async for conn in get_conn():
-            # Resolve family for RLS
-            family_id, _ = await resolve_family(chat_id, conn)
-            await set_rls_context(conn, family_id)
-            await conn.execute(
-                "UPDATE pending_memories SET status = 'rejected', updated_at = $1 WHERE pending_id = $2",
-                datetime.now(timezone.utc),
-                pending_id,
-            )
+            async with conn.transaction():
+                family_id, _ = await resolve_family(chat_id, conn)
+                await set_rls_context(conn, family_id)
+                await conn.execute(
+                    "UPDATE pending_memories SET status = 'rejected', updated_at = $1 WHERE pending_id = $2",
+                    datetime.now(timezone.utc),
+                    pending_id,
+                )
     except Exception as e:
         log.warning("Could not dismiss pending memory %s: %s", pending_id, e)
 

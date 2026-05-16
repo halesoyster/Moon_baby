@@ -71,13 +71,71 @@ moon_baby/
 
 ## Getting Started (Local Setup)
 
-> Full setup guide coming during Alpha. For now, contact the team directly.
+> Full onboarding guide coming during Alpha. For now, contact the team directly.
 
 **Prerequisites:**
 - Telegram account
 - Wispr (voice transcription app)
 - Anthropic API key
 - Google account (for calendar/email integrations)
+
+### Python environment
+
+All Python commands below assume you're in the repo root (`cd` there first):
+
+```bash
+cd /path/to/moon_baby
+```
+
+One-time setup of a project-local virtualenv:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+```
+
+`.venv/` is gitignored. Re-activate it any time you open a new terminal:
+
+```bash
+source .venv/bin/activate
+```
+
+### Local secrets — Keychain workflow
+
+Local dev secrets live in macOS Keychain rather than a plaintext `.env`
+file on disk. The pattern: one-time migration into Keychain, then source
+a helper script in each new shell to populate `os.environ` / `$ENV`.
+
+```bash
+# One-time: seed Keychain from your existing .env (idempotent — re-run anytime)
+./scripts/setup_keychain.sh                  # uses ./.env by default
+
+# Each new shell session, before running pytest / uvicorn / etc.:
+source scripts/load_env.sh
+```
+
+Once Keychain is seeded, you can `rm .env` — `scripts/load_env.sh` reads
+the variable list from `.env.example` and exports each value from Keychain.
+
+To add a new var later: append `NEW_VAR=` to `.env.example`, then
+`security add-generic-password -a moon_baby -s NEW_VAR -w "<value>" -U`.
+
+Production (Render) is unaffected — env vars are injected by the platform,
+and these scripts are macOS-only.
+
+### Running the tests
+
+From the repo root, with the venv activated and Keychain loaded:
+
+```bash
+source scripts/load_env.sh      # if you haven't already this shell
+pytest                          # run everything
+pytest tests/test_rls.py -v     # one file, verbose
+```
+
+Tests that hit Supabase (e.g. `tests/test_rls.py`) read `SUPABASE_DB_URL`
+from the environment — same path as the FastAPI app.
 
 ---
 

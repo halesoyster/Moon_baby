@@ -125,10 +125,47 @@ Option 1 is simplest: add a permissive policy on `members` for the `chat_id` loo
 
 ## Definition of Done
 
-- [ ] `tests/test_rls.py` passes all 4 tests with no assertions failing
-- [ ] `test_family_a_cannot_see_family_b` — 0 rows returned
-- [ ] `test_family_b_cannot_see_family_a` — 0 rows returned  
-- [ ] `test_unknown_family_id_returns_no_rows` — 0 rows returned
-- [ ] `resolve_family()` still works (pre-RLS lookup not broken)
-- [ ] No secrets or role credentials added to git
-- [ ] Decision between Option A and Option B documented in this file
+- [x] `tests/test_rls.py` passes all 4 tests with no assertions failing
+- [x] `test_family_a_cannot_see_family_b` — 0 rows returned
+- [x] `test_family_b_cannot_see_family_a` — 0 rows returned
+- [x] `test_unknown_family_id_returns_no_rows` — 0 rows returned
+- [ ] `resolve_family()` still works end-to-end (verify by sending a real Telegram message after merge)
+- [x] No secrets or role credentials added to git
+- [x] Decision between Option A and Option B documented in this file
+
+---
+
+## Decision (2026-05-15)
+
+**Option A — dedicated `moon_baby_app` role.** Decouples the app from
+Supabase's auth role model; standard Postgres pattern that travels if we
+ever leave Supabase.
+
+**Pre-RLS lookup uses a `SECURITY DEFINER` function** (`resolve_family_by_chat_id`),
+not a permissive policy. One sanctioned, auditable bypass beats clever
+policy logic that's easy to misread.
+
+**Transaction wrapping is load-bearing.** `SET LOCAL ROLE` and
+`set_config(..., TRUE)` both scope to the current transaction. The previous
+`set_config(..., TRUE)` call in `set_rls_context()` was *also* silently
+broken — in asyncpg autocommit mode, each statement is its own implicit
+tx, so the setting was discarded before the next query ran. The reason
+the app still "worked" was that the `postgres` superuser bypassed RLS
+anyway; the session variable was never consulted.
+
+Each request now opens an explicit `async with conn.transaction():` block
+around `resolve_family → set_rls_context → queries`. On commit, LOCAL
+settings auto-discard and the pooled connection returns to the `postgres`
+role — no manual `RESET ROLE` needed.
+
+**Files changed:**
+- `data/schema.sql` — appended role + function (canonical for new DBs)
+- `data/migrations/001_app_role.sql` — idempotent migration for the existing Supabase DB
+- `api/middleware.py` — `SET LOCAL ROLE moon_baby_app` after `set_config`
+- `api/db.py` — `resolve_family()` calls the SECURITY DEFINER function
+- `api/main.py` — both DB blocks wrapped in `conn.transaction()`
+- `tests/test_rls.py` — tests run inside transactions, use the app role
+
+**Out of scope (intentionally still run as postgres):**
+- `detectors/feed_gap.py` — documented cross-family admin scan
+- `scripts/provision_user.py` — onboarding script, runs once per family
