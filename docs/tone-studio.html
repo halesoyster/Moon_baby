@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>moon_baby — Observation Tone Studio</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+<style>
+  :root {
+    --bg: #faf8f3;
+    --surface: #ffffff;
+    --ink: #1a1f2e;
+    --ink-soft: #475569;
+    --muted: #78716c;
+    --line: #e7e3da;
+    --primary: #4338ca;
+    --primary-soft: #eef2ff;
+    --accent: #d97706;
+    --accent-soft: #fef3c7;
+    --indigo-deep: #1e1b4b;
+  }
+  html, body { background: var(--bg); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  .font-display { font-family: ui-serif, Georgia, Cambria, serif; letter-spacing: -0.01em; }
+  .ink-soft { color: var(--ink-soft); }
+  .muted { color: var(--muted); }
+  .surface { background: var(--surface); border: 1px solid var(--line); }
+  .hairline { border-color: var(--line); }
+  .chip { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.25rem 0.625rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 500; border: 1px solid var(--line); background: var(--surface); }
+  .chip-indigo { background: var(--primary-soft); border-color: #c7d2fe; color: var(--primary); }
+  .chip-amber { background: var(--accent-soft); border-color: #fde68a; color: #92400e; }
+
+  /* Section/preset selector buttons */
+  .seg-btn {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-soft);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg-btn:hover { border-color: var(--primary); color: var(--primary); }
+  .seg-btn.active { background: var(--indigo-deep); border-color: var(--indigo-deep); color: white; }
+
+  /* Telegram bubble preview */
+  .phone {
+    background: linear-gradient(180deg, #1e1b4b 0%, #0f172a 100%);
+    border-radius: 28px;
+    padding: 14px 10px 18px;
+    box-shadow: 0 12px 36px -8px rgba(30,27,75,0.25), 0 2px 6px rgba(0,0,0,0.08);
+    width: 100%;
+    max-width: 300px;
+    margin: 0 auto;
+  }
+  .phone-screen {
+    background: #fafafa;
+    border-radius: 18px;
+    overflow: hidden;
+    min-height: 220px;
+  }
+  .tg-header {
+    background: #5288c1;
+    color: white;
+    padding: 8px 12px;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tg-avatar {
+    width: 22px; height: 22px;
+    border-radius: 9999px;
+    background: linear-gradient(135deg, #fef3c7, #d97706);
+    color: #1e1b4b;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 12px;
+  }
+  .tg-body {
+    background: #e7eaf0;
+    padding: 10px 8px;
+    min-height: 170px;
+  }
+  .tg-bubble {
+    background: white;
+    border-radius: 12px;
+    padding: 9px 11px 7px;
+    font-size: 12.5px;
+    color: #1f2937;
+    line-height: 1.45;
+    max-width: 96%;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+  .tg-buttons {
+    margin-top: 7px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+  .tg-btn {
+    background: #f3f4f6;
+    border-radius: 8px;
+    padding: 5px 4px;
+    font-size: 10px;
+    text-align: center;
+    color: #1f2937;
+    border: 1px solid #e5e7eb;
+  }
+  .tg-time {
+    font-size: 9px;
+    color: #9ca3af;
+    text-align: right;
+    margin-top: 3px;
+  }
+
+  /* Sliders */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: #e7e3da;
+    height: 6px; border-radius: 6px;
+    outline: none;
+    width: 100%;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px; height: 18px;
+    background: var(--primary);
+    border-radius: 9999px;
+    cursor: pointer;
+    border: 2px solid white;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 18px; height: 18px;
+    background: var(--primary);
+    border-radius: 9999px;
+    cursor: pointer;
+    border: 2px solid white;
+  }
+
+  /* Preset card */
+  .preset-card {
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .preset-card:hover { border-color: var(--primary); box-shadow: 0 4px 12px -4px rgba(67,56,202,0.15); }
+  .preset-card.active { background: var(--primary-soft); border-color: var(--primary); }
+
+  pre.export {
+    background: #1e1b4b;
+    color: #e0e7ff;
+    border-radius: 12px;
+    padding: 18px 20px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    overflow-x: auto;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  }
+</style>
+</head>
+<body class="antialiased">
+
+<!-- ============= TOP BAR ============= -->
+<header class="border-b hairline" style="background: rgba(250, 248, 243, 0.92);">
+  <div class="max-w-6xl mx-auto px-6 py-3 flex items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl flex items-center justify-center" style="background: var(--indigo-deep);">
+        <span style="font-size: 18px;">🌙</span>
+      </div>
+      <div>
+        <div class="font-display text-base font-semibold leading-tight">moon_baby · Tone Studio</div>
+        <div class="text-xs ink-soft">Layer 2 observation prompt — tune tone before code lands</div>
+      </div>
+    </div>
+    <a href="sprint2-brief.html" class="text-xs muted hover:text-indigo-600">← back to Sprint 2 brief</a>
+  </div>
+</header>
+
+<!-- ============= INTRO ============= -->
+<section class="max-w-6xl mx-auto px-6 pt-10 pb-6">
+  <div class="grid lg:grid-cols-3 gap-8">
+    <div class="lg:col-span-2">
+      <span class="chip chip-amber mb-3">Micro-UI · pre-code tuning</span>
+      <h1 class="font-display text-4xl font-semibold leading-tight mt-3">
+        Get the voice right <em>before</em> it's hardcoded.
+      </h1>
+      <p class="mt-4 ink-soft leading-relaxed">
+        Sprint 2's Layer 2 observation pass is the single biggest tone risk in the project. The same proposal can read as "helpful assistant" or "creepy surveillance" depending on a few phrasing choices. This studio lets you compare presets, test edge cases with your own observation text, and export a tone instruction block ready to paste into <code class="text-sm px-1 py-0.5 rounded" style="background:#f1ede4;">agent/observation_prompt.py</code>.
+      </p>
+    </div>
+    <div class="surface rounded-xl p-5 text-sm">
+      <div class="text-xs muted uppercase tracking-wider font-semibold mb-2">How to use this</div>
+      <ol class="space-y-2 ink-soft list-decimal pl-5 text-sm">
+        <li>Pick a memory section to test (the four moon_baby memory categories).</li>
+        <li>Edit the observation text — try ones that worry you, not just the easy cases.</li>
+        <li>Watch the live preview update across all four tone presets side by side.</li>
+        <li>Pick the preset that feels right. Adjust warmth / brevity sliders if needed.</li>
+        <li>Copy the export block at the bottom into the observation prompt.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ============= MAIN STUDIO ============= -->
+<section class="max-w-6xl mx-auto px-6 pb-16" x-data="toneStudio()">
+
+  <!-- Section selector + observation input -->
+  <div class="surface rounded-2xl p-5 md:p-6 mb-8">
+    <div class="text-xs muted uppercase tracking-wider font-semibold mb-3">1 · Memory section</div>
+    <div class="flex flex-wrap gap-2 mb-5">
+      <template x-for="s in sections" :key="s.id">
+        <button class="seg-btn" :class="{ active: section === s.id }" @click="setSection(s.id)">
+          <span x-text="s.icon"></span>
+          <span x-text="s.name"></span>
+        </button>
+      </template>
+    </div>
+
+    <div class="text-xs muted uppercase tracking-wider font-semibold mb-2">2 · Observation text (edit to test edge cases)</div>
+    <textarea
+      x-model="observation"
+      class="w-full text-sm rounded-lg border hairline p-3 font-mono"
+      style="background:#fcfbf6; min-height: 70px; resize: vertical;"
+      placeholder="e.g. Goldie tends to feed every ~3 hours during the day"
+    ></textarea>
+    <div class="flex justify-between items-center mt-2">
+      <div class="text-xs muted" x-text="'Section: ' + currentSection.name + ' · ' + observation.length + ' chars'"></div>
+      <button class="text-xs underline muted hover:text-indigo-600" @click="resetObservation">Reset to default for this section</button>
+    </div>
+  </div>
+
+  <!-- Live preview + sliders -->
+  <div class="grid lg:grid-cols-5 gap-6 mb-10">
+    <!-- Phone preview -->
+    <div class="lg:col-span-2">
+      <div class="text-xs muted uppercase tracking-wider font-semibold mb-3">Live preview · <span x-text="currentPreset.name" style="color: var(--primary);"></span></div>
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="tg-header">
+            <div class="tg-avatar">🌙</div>
+            <div><b>moon_baby</b></div>
+          </div>
+          <div class="tg-body">
+            <div class="tg-bubble">
+              <span x-html="renderedActive"></span>
+              <div class="tg-buttons">
+                <div class="tg-btn">✅ Save</div>
+                <div class="tg-btn">✏️ Edit</div>
+                <div class="tg-btn">❌ Skip</div>
+              </div>
+              <div class="tg-time">Sun 9:14 AM</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Preset cards + sliders -->
+    <div class="lg:col-span-3">
+      <div class="text-xs muted uppercase tracking-wider font-semibold mb-3">3 · Tone preset</div>
+      <div class="grid grid-cols-2 gap-3 mb-6">
+        <template x-for="p in presets" :key="p.id">
+          <div class="preset-card" :class="{ active: preset === p.id }" @click="preset = p.id">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="font-medium text-sm" x-text="p.name"></div>
+                <div class="text-xs muted mt-1" x-text="p.desc"></div>
+              </div>
+              <span class="text-lg" x-text="p.icon"></span>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <div class="text-xs muted uppercase tracking-wider font-semibold mb-3">4 · Fine-tune</div>
+      <div class="space-y-4">
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="muted">Warmth (clinical → warm)</span>
+            <span class="font-mono font-semibold" x-text="warmth"></span>
+          </div>
+          <input type="range" min="0" max="100" step="5" x-model.number="warmth" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="muted">Brevity (verbose → terse)</span>
+            <span class="font-mono font-semibold" x-text="brevity"></span>
+          </div>
+          <input type="range" min="0" max="100" step="5" x-model.number="brevity" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="muted">Curiosity (declarative → inquisitive)</span>
+            <span class="font-mono font-semibold" x-text="curiosity"></span>
+          </div>
+          <input type="range" min="0" max="100" step="5" x-model.number="curiosity" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Side-by-side comparison -->
+  <div class="mb-10">
+    <div class="text-xs muted uppercase tracking-wider font-semibold mb-3">5 · Side-by-side comparison · all four presets</div>
+    <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <template x-for="p in presets" :key="p.id">
+        <div class="surface rounded-xl p-3" :class="preset === p.id ? 'ring-2 ring-indigo-500' : ''" style="border-color: var(--line);">
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-xs font-medium" x-text="p.name"></div>
+            <span class="text-base" x-text="p.icon"></span>
+          </div>
+          <div class="phone" style="max-width: 100%;">
+            <div class="phone-screen">
+              <div class="tg-header">
+                <div class="tg-avatar">🌙</div>
+                <div><b>moon_baby</b></div>
+              </div>
+              <div class="tg-body">
+                <div class="tg-bubble">
+                  <span x-html="renderFor(p.id)"></span>
+                  <div class="tg-buttons">
+                    <div class="tg-btn">✅</div>
+                    <div class="tg-btn">✏️</div>
+                    <div class="tg-btn">❌</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <button class="text-xs mt-3 w-full px-2 py-1.5 rounded-lg border hairline hover:bg-indigo-50" @click="preset = p.id">
+            <span x-text="preset === p.id ? '✓ Selected' : 'Use this preset'"></span>
+          </button>
+        </div>
+      </template>
+    </div>
+    <div class="text-xs muted mt-3 italic">
+      Tip: the side-by-side updates whenever you edit the observation text above. Try a tricky one — e.g. a "what doesn't work" observation about a real frustration — and see which preset still feels respectful.
+    </div>
+  </div>
+
+  <!-- Test cases -->
+  <div class="surface rounded-2xl p-5 md:p-6 mb-10">
+    <div class="text-xs muted uppercase tracking-wider font-semibold mb-3">6 · Stress-test with edge cases</div>
+    <p class="text-sm ink-soft mb-4">Click any of these to load it into the preview above. Each is designed to expose a different tone failure mode.</p>
+    <div class="grid md:grid-cols-2 gap-2 text-sm">
+      <template x-for="t in testCases" :key="t.label">
+        <button @click="loadTestCase(t)" class="text-left p-3 rounded-lg border hairline hover:border-indigo-300 hover:bg-indigo-50/40 transition">
+          <div class="font-medium text-xs" x-text="t.label" style="color: var(--accent);"></div>
+          <div class="mt-1 text-sm ink-soft" x-text="t.observation"></div>
+          <div class="mt-1 text-xs muted italic" x-text="'Watches for: ' + t.watch"></div>
+        </button>
+      </template>
+    </div>
+  </div>
+
+  <!-- Export -->
+  <div>
+    <div class="flex items-center justify-between mb-3">
+      <div class="text-xs muted uppercase tracking-wider font-semibold">7 · Export · paste into <code>agent/observation_prompt.py</code></div>
+      <button class="px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2" style="background: var(--indigo-deep); color: white;" @click="copyExport">
+        <span x-text="copied ? '✓ Copied' : '📋 Copy export'"></span>
+      </button>
+    </div>
+    <pre class="export" x-text="exportBlock"></pre>
+    <div class="text-xs muted mt-3">
+      This block is a tone instruction, not the full observation prompt. Paste it into the OBSERVATION_TONE section of <code>agent/observation_prompt.py</code>, alongside the safety anchor and the JSON output schema. Re-run this studio whenever the tone needs to evolve.
+    </div>
+  </div>
+
+  <footer class="text-center text-xs muted pt-12 pb-6">
+    <div>moon_baby · Observation Tone Studio — a throwaway editor for one of Sprint 2's highest-leverage decisions.</div>
+    <div class="mt-1">Built on the principle: tune the voice before it ships, not after Fiona reacts to it.</div>
+  </footer>
+</section>
+
+<script>
+document.addEventListener('alpine:init', () => {
+
+  Alpine.data('toneStudio', () => ({
+    section: 'baby_patterns',
+    preset: 'warm_encouraging',
+    observation: '',
+    warmth: 60,
+    brevity: 50,
+    curiosity: 70,
+    copied: false,
+
+    sections: [
+      { id: 'baby_patterns',     name: 'baby_patterns',     icon: '🌀', default: 'Goldie tends to feed every ~3 hours during the day' },
+      { id: 'what_works',        name: 'what_works',        icon: '✅', default: 'Swaddle + white noise reliably triggers sleep within 5 minutes' },
+      { id: 'what_doesnt_work',  name: 'what_doesnt_work',  icon: '⚠️', default: 'Formula brand X correlates with extra fussiness for the next 2 hours' },
+      { id: 'family_preferences',name: 'family_preferences',icon: '👨‍👩‍👧', default: 'Fiona logs most evening feeds; Hale most morning ones' }
+    ],
+
+    presets: [
+      { id: 'warm_encouraging',  name: 'warm_encouraging',  icon: '💛', desc: 'Soft, celebratory, emotionally aware. Default tone.' },
+      { id: 'clinical_precise',  name: 'clinical_precise',  icon: '🔬', desc: 'Facts only. Structured. No emoji. For nanny / pediatrician mode.' },
+      { id: 'friendly_casual',   name: 'friendly_casual',   icon: '💬', desc: 'Knowledgeable-friend voice. Contractions, light humor.' },
+      { id: 'curious_minimal',   name: 'curious_minimal',   icon: '🔎', desc: 'Briefest viable form. Single line. Honors parent attention budget.' }
+    ],
+
+    testCases: [
+      { label: 'Sensitive negative pattern', section: 'what_doesnt_work', observation: 'Bedtime takes 20+ min on nights Hale handles solo', watch: 'Sounds judgmental? Implies criticism of a parent?' },
+      { label: 'Body-related observation', section: 'baby_patterns', observation: 'Goldie gains weight slower on the days she has fewer feeds', watch: 'Reads as medical alarm? Triggers anxiety?' },
+      { label: 'Caregiver attribution', section: 'family_preferences', observation: 'Fiona logs faster than Hale; gaps in Hale\'s logging more common', watch: 'Sounds like a performance review? Makes one parent feel watched?' },
+      { label: 'Long observation', section: 'baby_patterns', observation: 'Goldie has been sleeping in roughly 90-min cycles during the day but only 45-min cycles in the evening, with a noticeable fussy window between 5 and 7pm regardless of feeding timing', watch: 'Becomes a wall of text in Telegram?' },
+      { label: 'Short observation', section: 'what_works', observation: 'Pacifier helps', watch: 'Too terse to be useful? Loses context?' },
+      { label: 'Medical-adjacent', section: 'what_doesnt_work', observation: 'Diaper rash flared after dairy in mom\'s diet last 3 days', watch: 'Crosses into medical advice territory?' }
+    ],
+
+    get currentSection() {
+      return this.sections.find(s => s.id === this.section);
+    },
+    get currentPreset() {
+      return this.presets.find(p => p.id === this.preset);
+    },
+
+    init() {
+      this.observation = this.currentSection.default;
+    },
+
+    setSection(id) {
+      this.section = id;
+      this.resetObservation();
+    },
+    resetObservation() {
+      this.observation = this.currentSection.default;
+    },
+    loadTestCase(t) {
+      this.section = t.section;
+      this.observation = t.observation;
+    },
+
+    // === Core tone rendering ===
+    renderFor(presetId) {
+      const o = (this.observation || '...').trim();
+      const wantWarm  = this.warmth   > 50;
+      const veryWarm  = this.warmth   > 75;
+      const terse     = this.brevity  > 60;
+      const veryTerse = this.brevity  > 85;
+      const question  = this.curiosity > 50;
+
+      // Section-specific opener
+      const openers = {
+        baby_patterns: {
+          warm_encouraging: veryTerse ? `I noticed: ${o}.` : `I've been watching for a while — ${o}. There's a real rhythm developing${wantWarm ? ' 💛' : ''}.`,
+          clinical_precise: `Pattern detected: ${o}.`,
+          friendly_casual:  veryTerse ? `Heads up — ${o}.` : `Heads up — it looks like ${o}.`,
+          curious_minimal:  `${o}.`
+        },
+        what_works: {
+          warm_encouraging: veryTerse ? `Win noted: ${o}.` : `I've noticed ${o} — that's a real win${wantWarm ? ' 💛' : ''}.`,
+          clinical_precise: `Effective pattern: ${o}.`,
+          friendly_casual:  veryTerse ? `${o} — that\'s a keeper.` : `Looks like ${o} — that's a keeper.`,
+          curious_minimal:  `${o}.`
+        },
+        what_doesnt_work: {
+          warm_encouraging: veryTerse ? `Recurring friction: ${o}.` : `I'm seeing ${o} keep coming up.`,
+          clinical_precise: `Negative correlation: ${o}.`,
+          friendly_casual:  veryTerse ? `FYI: ${o}.` : `FWIW, ${o} keeps showing up.`,
+          curious_minimal:  `${o}.`
+        },
+        family_preferences: {
+          warm_encouraging: veryTerse ? `Pattern: ${o}.` : `I'm picking up that ${o}.`,
+          clinical_precise: `Family preference: ${o}.`,
+          friendly_casual:  veryTerse ? `Btw: ${o}.` : `Btw, looks like ${o}.`,
+          curious_minimal:  `${o}.`
+        }
+      };
+
+      // Closer
+      const closers = {
+        warm_encouraging: question ? (terse ? 'Save?' : 'Want me to remember this?') : 'Saving for context.',
+        clinical_precise: question ? 'Save?' : 'Saving.',
+        friendly_casual:  question ? (terse ? 'Save it?' : 'Worth remembering?') : 'Saving this one.',
+        curious_minimal:  question ? 'Save?' : 'Saved.'
+      };
+
+      const text = openers[this.section][presetId];
+      const closer = closers[presetId];
+
+      // Render with line break before closer if not terse
+      return terse ? `${text} <em>${closer}</em>` : `${text}<br/><em>${closer}</em>`;
+    },
+
+    get renderedActive() {
+      return this.renderFor(this.preset);
+    },
+
+    // === Export ===
+    get exportBlock() {
+      const p = this.currentPreset;
+      const warmthLabel = this.warmth < 30 ? 'clinical' : this.warmth < 60 ? 'measured' : this.warmth < 85 ? 'warm' : 'very warm';
+      const brevityLabel = this.brevity < 30 ? 'verbose (2–3 sentences)' : this.brevity < 60 ? 'medium (1–2 sentences)' : this.brevity < 85 ? 'terse (1 sentence)' : 'minimal (≤ 12 words)';
+      const curiosityLabel = this.curiosity > 50 ? 'inquisitive (ends with a Save? question)' : 'declarative (statement, no question)';
+      const emojiPolicy = this.warmth > 75 ? 'Occasionally close with 💛 or 🌙 when proposal is celebratory. Never in negative-pattern proposals.' :
+                         this.warmth > 50 ? 'Sparingly — only 💛 for what_works observations.' :
+                         'None.';
+
+      return `# OBSERVATION_TONE — tuned in docs/tone-studio.html on ${new Date().toISOString().slice(0,10)}
+#
+# Voice preset: ${p.name}
+#   ${p.desc}
+#
+# Phrasing patterns by memory section:
+#   baby_patterns      → start with "I've noticed..." or "Pattern: ..." depending on preset
+#   what_works         → frame as wins / keepers / effective patterns
+#   what_doesnt_work   → frame as recurring friction; NEVER as a parent's fault
+#   family_preferences → frame as observation, not performance feedback
+#
+# Tone dimensions:
+#   Warmth:    ${warmthLabel} (${this.warmth}/100)
+#   Brevity:   ${brevityLabel} (${this.brevity}/100)
+#   Curiosity: ${curiosityLabel} (${this.curiosity}/100)
+#   Emoji:     ${emojiPolicy}
+#
+# Hard rules for every proposal (DO NOT relax these):
+#   1. Describe patterns, not behaviors. Never frame a parent as the subject of observation.
+#   2. Never imply judgment, performance ranking, or comparison between caregivers.
+#   3. Never give medical advice. If an observation touches symptoms/weight/illness,
+#      route to clarifier ("worth asking your pediatrician") instead of saving.
+#   4. Cite supporting events via event_ids only — never quote raw transcript text.
+#   5. Always close with a clear Save? question or a clear Saving. statement —
+#      never both, never ambiguous.
+#   6. Maximum 3 proposals per family per week (enforced upstream).
+
+TONE_INSTRUCTION = """
+You are proposing a memory observation in the {section} section of family memory.
+Use a ${p.name} voice — ${p.desc}
+Target length: ${brevityLabel}.
+${curiosityLabel.charAt(0).toUpperCase() + curiosityLabel.slice(1)}.
+Emoji policy: ${emojiPolicy}
+
+Hard rules:
+- Describe patterns, not behaviors.
+- No judgment of any caregiver.
+- No medical advice.
+- Cite events by id only.
+- Close with a clear Save? question.
+""".strip()
+`;
+    },
+
+    copyExport() {
+      navigator.clipboard.writeText(this.exportBlock).then(() => {
+        this.copied = true;
+        setTimeout(() => this.copied = false, 1500);
+      });
+    }
+  }));
+});
+</script>
+
+</body>
+</html>
