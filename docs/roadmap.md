@@ -140,6 +140,7 @@
 - [ ] Weekly newsletter generation
 - [ ] Gap detection + proactive alerts
 - [ ] Self-serve onboarding flow
+- [ ] Adopt a migration framework (Alembic or sqitch) — currently migrations are hand-run against Supabase per `data/migrations/README.md`. Cutover criteria: >1 environment to sync, >1 engineer running migrations, or a migration needing a down path.
 
 ### Before Public Beta
 - [ ] iOS app (React Native or native Swift)
