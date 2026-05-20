@@ -52,3 +52,7 @@ htmlcov/
 
 # Node (for any future frontend tooling)
 node_modules/
+
+# Claude Code — local agent state, worktrees, session settings.
+# Never commit. Each developer's .claude/ is local-only.
+.claude/
