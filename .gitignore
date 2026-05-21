@@ -56,3 +56,7 @@ node_modules/
 # Claude Code — local agent state, worktrees, session settings.
 # Never commit. Each developer's .claude/ is local-only.
 .claude/
+
+# Morning brief artifacts — generated daily HTML + coverage log.
+# Personal to each developer; never commit.
+.brief/

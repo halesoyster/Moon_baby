@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  moon_baby — morning brief LaunchAgent.
+
+  Fires daily at 9am local time, runs scripts/run_morning_brief.sh.
+
+  Install:    scripts/install_morning_brief.sh
+  Uninstall:  launchctl unload ~/Library/LaunchAgents/com.moon-baby.morning-brief.plist
+
+  The wrapper script sources Keychain-backed env vars and runs the python
+  brief generator. Logs to ~/Library/Logs/moon-baby/morning-brief.log.
+
+  Note: REPO_ROOT below is rewritten by install_morning_brief.sh to the
+  absolute path of the active checkout — committed value is a placeholder
+  for documentation only.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.moon-baby.morning-brief</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__REPO_ROOT__/scripts/run_morning_brief.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>9</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/moon-baby/launchd-stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/moon-baby/launchd-stderr.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+    </dict>
+</dict>
+</plist>
