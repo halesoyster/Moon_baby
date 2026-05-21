@@ -1,7 +1,11 @@
 -- moon_baby — Database Schema
--- Version: 0.2.0
+-- Version: 0.3.0
 -- Dialect: PostgreSQL (Supabase)
--- Updated: 2026-05-14
+-- Updated: 2026-05-20
+--
+-- This file is the source of truth for what the database currently is.
+-- data/migrations/*.sql is the source of truth for how it got there.
+-- When a migration lands, this file is updated in the same commit.
 --
 -- Privacy model: family_id is the isolation boundary.
 -- Every table that holds user data is scoped by family_id.
@@ -46,6 +50,10 @@ CREATE TABLE families (
                                 'formula_only'
                             )),
 
+    -- IANA tz string; drives quiet-hours + scheduled-detector firing.
+    -- Asked at onboarding via scripts/provision_user.py. Migration 002.
+    timezone            TEXT NOT NULL DEFAULT 'America/Denver',
+
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -75,6 +83,15 @@ CREATE TABLE members (
     google_oauth_token  TEXT,
     google_token_expiry TIMESTAMPTZ,
 
+    -- Edit-flow state machine (Sprint 2 §3, migration 004).
+    -- When pending_edit_id is non-null and pending_edit_started_at is within
+    -- the 5-min window, the next inbound message from this member is treated
+    -- as the new proposed_text for the referenced pending_memories row.
+    -- FK to pending_memories(pending_id) added via ALTER TABLE below
+    -- (pending_memories is defined later in this file).
+    pending_edit_id          UUID,
+    pending_edit_started_at  TIMESTAMPTZ,
+
     active              BOOLEAN NOT NULL DEFAULT TRUE,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -86,6 +103,8 @@ CREATE POLICY family_isolation ON members
 
 CREATE INDEX idx_members_chat_id ON members(chat_id);
 CREATE INDEX idx_members_family  ON members(family_id);
+CREATE INDEX idx_members_pending_edit
+    ON members(pending_edit_id) WHERE pending_edit_id IS NOT NULL;
 
 
 -- ============================================================
@@ -101,7 +120,9 @@ CREATE TABLE events (
     family_id           UUID NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
     logged_by_member_id UUID NOT NULL REFERENCES members(member_id),
 
-    event_type          TEXT NOT NULL CHECK (event_type IN ('feed', 'sleep', 'diaper')),
+    -- 'supplement' added in migration 003 for vitamin D/K logging.
+    -- See docs/decisions/0001-supplement-event-type.md for rationale.
+    event_type          TEXT NOT NULL CHECK (event_type IN ('feed', 'sleep', 'diaper', 'supplement')),
     event_timestamp     TIMESTAMPTZ NOT NULL,  -- when the event happened (not when logged)
     raw_transcript      TEXT,                  -- voice memo transcript; purged after 90 days
     parsed_data         JSONB NOT NULL,        -- FeedData | SleepData | DiaperData
@@ -165,6 +186,34 @@ CREATE POLICY family_isolation ON family_memory
 
 
 -- ============================================================
+-- FAMILY MEMORY ARCHIVE
+-- Archived entries that have aged out of the live agent context
+-- (50-entry threshold; oldest 10 archived on parent confirmation).
+-- Retained for future search; NEVER injected into the system prompt.
+-- Sprint 2 §5b, migration 005.
+-- ============================================================
+
+CREATE TABLE family_memory_archive (
+    archive_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    family_id           UUID NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+    archived_section    TEXT NOT NULL CHECK (archived_section IN (
+                            'baby_patterns', 'what_works',
+                            'what_doesnt_work', 'family_preferences'
+                        )),
+    archived_text       TEXT NOT NULL,
+    original_created_at TIMESTAMPTZ,           -- best-effort; NULL if unknown
+    archived_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE family_memory_archive ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY family_isolation ON family_memory_archive
+    USING (family_id = current_setting('app.current_family_id')::uuid);
+
+CREATE INDEX idx_archive_family_time ON family_memory_archive(family_id, archived_at DESC);
+
+
+-- ============================================================
 -- PENDING MEMORIES
 -- Draft memory proposals awaiting parent confirmation.
 -- Written by the agent; confirmed or rejected via Telegram.
@@ -202,6 +251,16 @@ CREATE POLICY family_isolation ON pending_memories
     USING (family_id = current_setting('app.current_family_id')::uuid);
 
 CREATE INDEX idx_pending_family_status ON pending_memories(family_id, status, expires_at);
+
+-- Deferred FK from members.pending_edit_id → pending_memories(pending_id).
+-- Declared here (not inline on the members table) because members is created
+-- earlier in this file, before pending_memories exists. Migration 004 adds
+-- this constraint inline against the live DB because both tables already
+-- exist there. See data/migrations/004_member_edit_state.sql.
+ALTER TABLE members
+    ADD CONSTRAINT members_pending_edit_id_fkey
+    FOREIGN KEY (pending_edit_id) REFERENCES pending_memories(pending_id)
+    ON DELETE SET NULL;
 
 
 -- ============================================================
