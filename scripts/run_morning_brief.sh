@@ -37,6 +37,13 @@ mkdir -p "${LOG_DIR}"
   fi
   echo "  PYTHON=${PYTHON}"
 
+  # Default flags when invoked without args (i.e. by launchd at 9am):
+  # email the brief and skip opening a browser window. Manual invocations
+  # that pass their own args override these defaults.
+  if [[ "$#" -eq 0 ]]; then
+    set -- --email --no-open
+  fi
+
   "${PYTHON}" "${REPO_ROOT}/scripts/morning_brief.py" "$@"
 
   echo "[$(date -Iseconds)] morning_brief run complete"
