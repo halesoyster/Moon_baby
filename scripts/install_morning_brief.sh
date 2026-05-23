@@ -10,7 +10,7 @@
 # Idempotent — safe to re-run. Unloads any existing version before reloading.
 #
 # Uninstall:
-#   launchctl unload ~/Library/LaunchAgents/com.moon-baby.morning-brief.plist
+#   launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.moon-baby.morning-brief.plist
 #   rm ~/Library/LaunchAgents/com.moon-baby.morning-brief.plist
 
 set -euo pipefail
@@ -20,6 +20,8 @@ TEMPLATE="${REPO_ROOT}/scripts/com.moon-baby.morning-brief.plist"
 TARGET_DIR="${HOME}/Library/LaunchAgents"
 TARGET="${TARGET_DIR}/com.moon-baby.morning-brief.plist"
 LOG_DIR="${HOME}/Library/Logs/moon-baby"
+LABEL="com.moon-baby.morning-brief"
+DOMAIN="gui/$(id -u)"
 
 if [[ ! -f "${TEMPLATE}" ]]; then
     echo "✗ template not found at ${TEMPLATE}" >&2
@@ -28,10 +30,12 @@ fi
 
 mkdir -p "${TARGET_DIR}" "${LOG_DIR}"
 
-# Unload existing version if present (ignore errors — it may not be loaded)
-if [[ -f "${TARGET}" ]]; then
-    echo "  unloading existing LaunchAgent…"
-    launchctl unload "${TARGET}" 2>/dev/null || true
+# Bootout existing version if present (ignore errors — it may not be loaded).
+# Use the modern bootout API; `launchctl unload` silently no-ops on recent
+# macOS for some plists and was the original install bug.
+if launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
+    echo "  booting out existing LaunchAgent…"
+    launchctl bootout "${DOMAIN}/${LABEL}" 2>/dev/null || true
 fi
 
 # Substitute placeholders and write
@@ -41,20 +45,20 @@ sed \
     -e "s|__HOME__|${HOME}|g" \
     "${TEMPLATE}" > "${TARGET}"
 
-# Load
-echo "  loading LaunchAgent…"
-launchctl load "${TARGET}"
+# Bootstrap into the GUI domain (modern replacement for `launchctl load`).
+echo "  bootstrapping LaunchAgent into ${DOMAIN}…"
+launchctl bootstrap "${DOMAIN}" "${TARGET}"
 
 # Verify it's registered
-if launchctl list | grep -q "com.moon-baby.morning-brief"; then
+if launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
     echo "✓ installed."
     echo ""
     echo "  Plist:     ${TARGET}"
     echo "  Logs:      ${LOG_DIR}/morning-brief.log"
     echo "  Fires:     daily at 9:00am local time"
     echo "  Test now:  bash ${REPO_ROOT}/scripts/run_morning_brief.sh"
-    echo "  Uninstall: launchctl unload ${TARGET} && rm ${TARGET}"
+    echo "  Uninstall: launchctl bootout ${DOMAIN}/${LABEL} && rm ${TARGET}"
 else
-    echo "✗ launchctl load reported success, but agent not found in launchctl list" >&2
+    echo "✗ launchctl bootstrap reported success, but agent not found via launchctl print ${DOMAIN}/${LABEL}" >&2
     exit 1
 fi

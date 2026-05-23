@@ -24,11 +24,14 @@ Run:
   python scripts/morning_brief.py            # generate today's brief, open in browser
   python scripts/morning_brief.py --dry-run  # generate, write to stdout, do not open
   python scripts/morning_brief.py --no-open  # generate + save, but do not open browser
+  python scripts/morning_brief.py --email    # also send via SMTP (Gmail App Password)
+                                             # — needs BRIEF_EMAIL_FROM / _TO / _APP_PASSWORD
 
 Cost: roughly one Claude API call per run. Sonnet 4.6, ~$0.10/day.
 
 Triggered daily at 9am by ~/Library/LaunchAgents/com.moon-baby.morning-brief.plist
-(installed via scripts/install_morning_brief.sh).
+(installed via scripts/install_morning_brief.sh). The wrapper passes
+`--email --no-open` so the brief lands in Hale's inbox quietly.
 """
 
 from __future__ import annotations
@@ -36,10 +39,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import smtplib
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -701,6 +706,63 @@ def escape_html(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Email delivery
+# ---------------------------------------------------------------------------
+
+def _plain_text_fallback(brief: dict[str, Any], spotlight: dict[str, Any]) -> str:
+    """A minimal text/plain alternative for email clients that won't render HTML."""
+    spot = brief.get("spotlight", {})
+    lines = [
+        f"moon_baby morning brief — {TODAY.isoformat()}",
+        "",
+        brief.get("headline", ""),
+        "",
+        f"Spotlight: {spot.get('title', spotlight['label'])}",
+        spot.get("tldr", ""),
+        "",
+        "(Open the HTML version for the full brief — your email client should render it inline.)",
+    ]
+    return "\n".join(line for line in lines if line is not None)
+
+
+def send_email(html: str, brief: dict[str, Any], spotlight: dict[str, Any]) -> bool:
+    """Send the brief via Gmail SMTP. Returns True on success, False if skipped/failed.
+
+    All three env vars must be present; missing config is a no-op, not an error,
+    so the launchd run still succeeds with the HTML saved locally.
+    """
+    sender = os.environ.get("BRIEF_EMAIL_FROM", "").strip()
+    recipient = os.environ.get("BRIEF_EMAIL_TO", "").strip()
+    password = os.environ.get("BRIEF_EMAIL_APP_PASSWORD", "").strip()
+
+    if not (sender and recipient and password):
+        print("[morning_brief] email skipped (BRIEF_EMAIL_FROM/_TO/_APP_PASSWORD not all set)")
+        return False
+
+    spot = brief.get("spotlight", {})
+    spot_title = spot.get("title") or spotlight["label"]
+    subject = f"moon_baby brief · {TODAY.isoformat()} · {spot_title}"
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = recipient
+    msg.set_content(_plain_text_fallback(brief, spotlight))
+    msg.add_alternative(html, subtype="html")
+
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+            server.login(sender, password)
+            server.send_message(msg)
+    except (smtplib.SMTPException, OSError) as exc:
+        print(f"[morning_brief] ✗ email send failed: {exc}")
+        return False
+
+    print(f"[morning_brief] emailed to {recipient}")
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
 
@@ -720,6 +782,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Generate moon_baby's morning brief.")
     parser.add_argument("--dry-run", action="store_true", help="Print HTML to stdout instead of saving.")
     parser.add_argument("--no-open", action="store_true", help="Save the HTML but do not open it in the browser.")
+    parser.add_argument("--email", action="store_true", help="Also send the brief via Gmail SMTP. Requires BRIEF_EMAIL_FROM/_TO/_APP_PASSWORD.")
     args = parser.parse_args()
 
     print(f"[morning_brief] gathering state…")
@@ -753,6 +816,9 @@ def main() -> int:
         "source": spotlight["source"],
     })
     save_coverage_log(state.coverage_log)
+
+    if args.email:
+        send_email(html, brief, spotlight)
 
     if not args.no_open:
         subprocess.run(["open", str(out_path)], check=False)
