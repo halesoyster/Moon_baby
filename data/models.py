@@ -35,9 +35,10 @@ class MemberRole(str, Enum):
 
 
 class EventType(str, Enum):
-    FEED   = "feed"
-    SLEEP  = "sleep"
-    DIAPER = "diaper"
+    FEED       = "feed"
+    SLEEP      = "sleep"
+    DIAPER     = "diaper"
+    SUPPLEMENT = "supplement"  # migration 003
 
 
 class FeedMethod(str, Enum):
