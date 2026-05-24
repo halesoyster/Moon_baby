@@ -133,7 +133,7 @@ Be specific that no data was lost (because you snapshotted in pre-rollback).
 Mark the commit that was deployed when the issue occurred. This is the artifact you'll diff against later.
 
 ```bash
-cd ~/Documents/Claude/Projects/Baby\ app
+cd ~/Projects/moon_baby
 git fetch
 git tag rollback-YYYY-MM-DD-HHMM
 git push origin rollback-YYYY-MM-DD-HHMM

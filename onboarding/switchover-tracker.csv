@@ -1,0 +1,30 @@
+id,category,criterion_short,status,verified_date,verified_by,notes
+1.1,Technical reliability,Webhook ≥99% success over 7 days,red,,,Requires 7-day live run — clears during Phase A
+1.2,Technical reliability,Zero silent failures (50-msg audit),red,,,Manual audit required from live traffic
+1.3,Technical reliability,Sprint 2 migrations applied + CI badge,yellow,,,RLS unit tests green; CI badge not yet in README
+1.4,Technical reliability,Backup restore verified,red,,,Manual Supabase restore to scratch project required
+1.5,Technical reliability,Unit + integration tests green,yellow,,,Unit tests complete (143); tests/integration/ not yet created
+2.1,Functional parity,Hale logs all 3 event types for 7 days,red,,,Requires 7 consecutive days of live use
+2.2,Functional parity,Parsing accuracy ≥ OpenCLAW (<5% error),red,,,Requires 50-message manual review by Hale
+2.3,Functional parity,All 3 feeding modes parse correctly,red,,,Send one ambiguous message per mode; verify single follow-up
+2.4,Functional parity,Tone consistency across 20+ interactions,red,,,Hale gut-check; log any breaks in product-feedback.md
+2.5,Functional parity,Memory injection produces contextual replies,red,,,Document 3 examples in product-feedback.md under Shipped
+3.1,Adaptive memory,≥2 detectors fired + ≥1 memory saved,red,,,Query pending_memories status='confirmed' + audit_log
+3.2,Adaptive memory,Edit flow used end-to-end at least once,red,,,audit_log chain: memory_edit_started → memory_edited → memory_confirmed
+3.3,Adaptive memory,Layer 2 observation proposed (confirmed or skipped),red,,,Check pending_memories where detector_id='observe_patterns'
+3.4,Adaptive memory,Daily summary accurate for 3 consecutive days,red,,,Cross-check newsletters table against events table manually
+3.5,Adaptive memory,Quiet hours respected for 7 nights,red,,,audit_log: detector_fired between 00:00–06:00 local = zero rows
+4.1,UX trust,Zero embarrassing messages,red,,,Hale review — any incident voids until resolved
+4.2,UX trust,No false positives causing mute,red,,,Self-report — honesty required
+4.3,UX trust,Fiona demo + first impression positive,red,,,Note date and reaction in this file and user-tracker.csv
+4.4,UX trust,Fiona provisioned + logs ≥3 events in parallel,red,,,Verify members row exists; Fiona runs dual-stack ≥1 day
+4.5,UX trust,Voice consistent across Hale and Fiona chats,red,,,Hale + Fiona compare interactions side-by-side
+5.1,Security,Cross-family RLS test exists and runs on PRs,green,2026-05-24,Hale,tests/test_rls.py covers all Sprint 2 tables; CI wiring is Phase A task
+5.2,Security,No secrets in git history,green,2026-05-24,Hale,Verified: git log -p shows no real key values
+5.3,Security,audit_log covers every memory transition,red,,,Query distinct action values from audit_log for 7-day window
+5.4,Security,No injection patterns logged,red,,,Injection detection logging is a Sprint 3 prereq if not in place
+5.5,Security,SUPABASE_SERVICE_KEY never logged or surfaced,red,,,Grep all log output for literal key value
+6.1,Founder decision,Hale uses new stack daily for 7+ days,red,,,Calendar self-report
+6.2,Founder decision,Hale prefers new stack for 2+ weeks,red,,,Self-report — if reaching for OpenCLAW the gate is not ready
+6.3,Founder decision,Rollback procedure documented and verified,green,2026-05-24,Hale,docs/rollback.md exists with ≤60-min SLA; quarterly drill recommended
+6.4,Founder decision,Both founders agree on switchover date,red,,,Single iMessage confirmation; document date here
