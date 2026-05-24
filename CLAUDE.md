@@ -20,9 +20,9 @@ Voice memo (Wispr) → Telegram → moon_baby agent → Claude → parsed event 
 
 ## Active Sprint
 
-**Sprint 1** — see [`docs/sprint1-brief.md`](docs/sprint1-brief.md). Building the FastAPI backend, Supabase + RLS, single Telegram bot webhook, agent loop with family memory injection, and the `feed_gap` detector. OpenCLAW PoC stays live in parallel until the new stack is proven.
+**Sprint 3** — see [`docs/sprint3-brief.md`](docs/sprint3-brief.md) (rich version: [`docs/sprint3-brief.html`](docs/sprint3-brief.html)).
 
-**Sprint 2** — see [`docs/sprint2-brief.md`](docs/sprint2-brief.md) (rich version: [`docs/sprint2-brief.html`](docs/sprint2-brief.html)). Adaptive Memory v1 (full detector library, Edit flow, agent-observed patterns), daily summary newsletter, `/memory` command, threshold evolution.
+**Previous sprints.** Sprint 1 (FastAPI backend, Supabase + RLS, Telegram bot, agent loop, `feed_gap` detector) and Sprint 2 (Adaptive Memory v1, daily summary newsletter, `/memory` command, threshold evolution) are complete. Their briefs and retros are archived locally outside the repo (`~/Projects/moon_baby_local/docs-archive/`) — pull them in if you need historical context.
 
 **Post–Sprint 2 milestone — Fiona Switchover Gate.** Sprint 2 ships into a parallel stack alongside OpenCLAW. The gate is the explicit checkpoint where the new stack is robust enough for Fiona to stop using OpenCLAW and start logging real, sustained usage on moon_baby. **Criteria + rollout plan: [`docs/fiona-switchover-gate.md`](docs/fiona-switchover-gate.md).** This gate is the working definition of "Alpha-ready at the founder-family level" — and it's how we know we're collecting trustworthy product feedback rather than testing in a vacuum.
 
@@ -70,8 +70,7 @@ In rough priority order — read what's relevant to your task, not all of them.
 | When you're working on... | Read |
 |---|---|
 | **Any new work** | [`docs/architecture.md`](docs/architecture.md) + this file |
-| **Sprint 1 execution** | [`docs/sprint1-brief.md`](docs/sprint1-brief.md) |
-| **Sprint 2 execution** | [`docs/sprint2-brief.md`](docs/sprint2-brief.md) |
+| **Active sprint execution** | [`docs/sprint3-brief.md`](docs/sprint3-brief.md) |
 | **Anything user-facing** | [`docs/product-brief.md`](docs/product-brief.md), [`docs/product-feedback.md`](docs/product-feedback.md) |
 | **Memory / detectors** | [`docs/adaptive-memory.md`](docs/adaptive-memory.md) |
 | **Security / auth / data** | [`docs/security.md`](docs/security.md) |
