@@ -3,7 +3,7 @@ id,category,criterion_short,status,verified_date,verified_by,notes
 1.2,Technical reliability,Zero silent failures (50-msg audit),red,,,Manual audit required from live traffic
 1.3,Technical reliability,Sprint 2 migrations applied + CI badge,yellow,,,RLS unit tests green; CI badge not yet in README
 1.4,Technical reliability,Backup restore verified,red,,,Manual Supabase restore to scratch project required
-1.5,Technical reliability,Unit + integration tests green,green,2026-05-24,Hale,"157 tests pass: 143 unit + 10 integration (live Supabase). See feat/integration-tests branch."
+1.5,Technical reliability,Unit + integration tests green,yellow,,,Unit tests complete (143); tests/integration/ not yet created
 2.1,Functional parity,Hale logs all 3 event types for 7 days,red,,,Requires 7 consecutive days of live use
 2.2,Functional parity,Parsing accuracy ≥ OpenCLAW (<5% error),red,,,Requires 50-message manual review by Hale
 2.3,Functional parity,All 3 feeding modes parse correctly,red,,,Send one ambiguous message per mode; verify single follow-up

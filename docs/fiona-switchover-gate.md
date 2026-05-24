@@ -54,7 +54,7 @@ Track current state in [`docs/sprint2-brief.html`](sprint2-brief.html) → Switc
 |---|---|---|
 | 3.1 | At least 2 detectors have fired during the test window and at least 1 memory was saved via the confirm flow | Query `pending_memories` for `status='confirmed'` rows; query `audit_log` for `memory_confirmed` |
 | 3.2 | Edit flow used end-to-end at least once (Edit → modify text → Save) | `audit_log` shows `memory_edit_started` → `memory_edited` → `memory_confirmed` chain |
-| 3.3 | At least one Layer 2 observation was proposed and either confirmed or skipped — i.e., the weekly job actually ran and produced something coherent | Inspect `pending_memories` for rows with `detector_id IS NULL`; review the proposed_text quality |
+| 3.3 | At least one Layer 2 observation was proposed and either confirmed or skipped — i.e., the weekly job actually ran and produced something coherent | Inspect `pending_memories` for rows with `detector_id = 'observe_patterns'`; review the proposed_text quality |
 | 3.4 | Daily summary sent on schedule for at least 3 consecutive days with accurate contents (numbers match a manual count) | Read 3 newsletters from `newsletters` table; cross-check feeds/sleep/diapers against `events` |
 | 3.5 | Quiet hours respected for 7 consecutive nights — zero proactive messages between 00:00 and 06:00 local | `audit_log` filter on `detector_fired` between those hours = empty |
 
