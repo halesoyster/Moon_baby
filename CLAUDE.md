@@ -10,7 +10,7 @@ Voice memo (Wispr) → Telegram → moon_baby agent → Claude → parsed event 
 ## Project Identity
 
 - **Repo:** `https://github.com/halesoyster/Moon_baby` (branch: `moon_baby`)
-- **Workspace:** `~/Documents/Claude/Projects/Baby app`
+- **Workspace:** `~/Projects/moon_baby` (moved from `~/Documents/Claude/Projects/Baby app` on 2026-05-24 to escape macOS TCC restrictions on launchd jobs reading `~/Documents/`)
 - **Stage:** Proof of Concept → Friends & Family Alpha
 - **Founders:** Hale + Fiona (also the first family on the system)
 - **Baby:** Goldie (DOB 2026-01-15) — *docs convention: "Goldie" is a stand-in name used throughout the public repo for privacy. The live Supabase row uses the real `baby_name`. The agent renders `families.baby_name` at runtime, so production messages always show the real name; docs, examples, and tests use "Goldie".*
