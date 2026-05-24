@@ -80,6 +80,12 @@ async def _do_confirm(conn, family_id: str, member_id: str, pending_id: str) -> 
         """,
         uuid.UUID(member_id), now, uuid.UUID(pending_id),
     )
+    # audit_log has no permissive RLS policy for moon_baby_app on the live DB
+    # (schema.sql comment: "No RLS on audit_log — service role only").
+    # Step back to the admin (postgres) role for this write, which matches
+    # production behaviour — the real app's connection pool authenticates as
+    # postgres; SET LOCAL ROLE is scoped to the transaction.
+    await conn.execute("RESET ROLE")
     await conn.execute(
         """
         INSERT INTO audit_log
@@ -202,7 +208,10 @@ async def test_edit_then_confirm_uses_edited_text(db_conn, test_family):
             uuid.UUID(fid),
         )
         assert edited in mem["content"]
-        assert original not in mem["content"]
+        # original is a prefix of edited, so a plain `not in` check would
+        # always fail. Strip the edited text first, then verify the original
+        # did NOT land as a separate standalone entry.
+        assert original not in mem["content"].replace(edited, "")
 
 
 async def test_edit_audit_chain_exists(db_conn, test_family):

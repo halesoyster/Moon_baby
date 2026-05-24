@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-# Stub all secrets before any api.* import so that api.agent (CLAUDE_API_KEY),
-# api.db (SUPABASE_DB_URL, SUPABASE_URL, SUPABASE_SERVICE_KEY), and
-# api.main (TELEGRAM_BOT_TOKEN) don't KeyError at module-load time.
-# setdefault() means a real value already in the environment always wins.
-# _make_admin_conn() detects the stub sentinel and calls pytest.skip() so
-# tests are skipped gracefully when the real DB URL isn't configured.
+# Load .env FIRST so real values from the file take precedence.
+# Then stub any key still missing so api.* imports don't KeyError at
+# collection time. setdefault() never overwrites a value already set.
+# _make_admin_conn() detects the stub sentinel and calls pytest.skip().
+from dotenv import load_dotenv as _load_dotenv
+_load_dotenv()
+
 import os as _os
 _STUB = "integration-test-stub"
 _os.environ.setdefault("CLAUDE_API_KEY", _STUB)
@@ -72,10 +73,12 @@ async def _set_rls(conn: asyncpg.Connection, family_id: str) -> None:
 # Module-scoped admin connection
 # ---------------------------------------------------------------------------
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 async def db_conn():
     """
-    One admin connection shared across all tests in a module.
+    One admin connection per test function.
+    Function scope avoids asyncio event-loop sharing issues between tests
+    (pytest-asyncio gives each test its own loop in asyncio_mode=auto).
     Seeding and cleanup use this connection directly (no RLS).
     """
     conn = await _make_admin_conn()
