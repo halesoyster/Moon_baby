@@ -1,0 +1,77 @@
+# moon_baby — daily_brief project config
+# https://github.com/halesoyster/daily_brief
+#
+# Loaded automatically when daily-brief is run with --project pointing here.
+# Schema: https://github.com/halesoyster/daily_brief#configuration
+
+name: moon_baby
+
+# File types counted for spotlight rotation and recent-changes tracking.
+file_extensions:
+  - .py
+  - .sql
+  - .md
+  - .html
+
+# Docs surfaced verbatim as "current sprint state" context in each brief.
+# Paths are relative to the project root.
+sprint_state_files:
+  - docs/sprint2-progress.md
+  - docs/sprint2-brief.md
+
+# A single roadmap doc to excerpt (first ~3000 chars).
+roadmap_file: docs/roadmap.md
+
+# Shapes the system prompt — who is reading this and why.
+audience_description: >
+  Hale (familiar with SQL/dbt/data warehouses; growing into
+  FastAPI/asyncio/Postgres-as-application-DB territory; needs
+  deep technical fluency for his portfolio narrative)
+
+goal_description: interview prep disguised as a morning standup
+
+# Fallback spotlight rotation when no recent git activity warrants a spotlight.
+# Weighted by last_covered date (oldest first). Each entry needs: id, label, files.
+curriculum:
+  - id: schema
+    label: "Database schema + RLS"
+    files:
+      - data/schema.sql
+      - data/migrations/001_app_role.sql
+
+  - id: rls_middleware
+    label: "RLS middleware + the moon_baby_app role"
+    files:
+      - api/middleware.py
+      - docs/issues/rls-enforcement.md
+
+  - id: agent_loop
+    label: "Agent loop — system prompt + Claude call + parse"
+    files:
+      - api/agent.py
+      - agent/system_prompt.py
+
+  - id: db_layer
+    label: "Database layer — asyncpg pool + helpers"
+    files:
+      - api/db.py
+
+  - id: feed_gap
+    label: "First detector — feed_gap pattern"
+    files:
+      - detectors/feed_gap.py
+
+  - id: provisioning
+    label: "Family provisioning script"
+    files:
+      - scripts/provision_user.py
+
+  - id: webhook
+    label: "Telegram webhook + voice transcription"
+    files:
+      - api/main.py
+
+  - id: data_models
+    label: "Pydantic models — the typed contract layer"
+    files:
+      - data/models.py
