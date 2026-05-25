@@ -191,7 +191,7 @@ def collect_family_info() -> dict:
     freq_choice = prompt("Choose frequency", "1")
     newsletter_frequency = freq_opts.get(freq_choice, "weekly")
 
-    print("  Newsletter delivery channel (see ADR-0002):")
+    print("  Newsletter delivery channel (see ADR-0006):")
     channel_opts = {"1": "telegram", "2": "email", "3": "both"}
     for k, v in channel_opts.items():
         print(f"    {k}. {v}" + (" (default)" if k == "1" else ""))

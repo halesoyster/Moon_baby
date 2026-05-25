@@ -1,4 +1,4 @@
-# ADR-0002 — Newsletter delivery channels (email + Telegram)
+# ADR-0006 — Newsletter delivery channels (email + Telegram)
 
 **Date:** 2026-05-24
 **Sprint:** 2 (mid-sprint addition; see Roadmap §"Sprint 2.5")

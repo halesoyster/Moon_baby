@@ -43,7 +43,7 @@ CREATE TABLE families (
     -- Delivery channel for the daily-summary / weekly newsletter.
     -- Scope: newsletters only. Detector messages, gap alerts, and the
     -- Edit/Save/Skip memory-confirmation flow always use Telegram because
-    -- they require inline keyboards. See ADR-0002 (Migration 007).
+    -- they require inline keyboards. See ADR-0006 (Migration 007).
     newsletter_channel  TEXT NOT NULL DEFAULT 'telegram'
                             CHECK (newsletter_channel IN ('telegram', 'email', 'both')),
 
@@ -93,7 +93,7 @@ CREATE TABLE members (
     -- Newsletter recipient email. Nullable — a family on 'telegram' channel
     -- needs no email; a member on a 'both'-channel family without an email
     -- falls back to Telegram. Lowercase + format-checked at the DB layer;
-    -- real validation is Pydantic EmailStr. See ADR-0002 (Migration 007).
+    -- real validation is Pydantic EmailStr. See ADR-0006 (Migration 007).
     email               TEXT
                             CHECK (
                                 email IS NULL
