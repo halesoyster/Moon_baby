@@ -79,7 +79,7 @@ In rough priority order — read what's relevant to your task, not all of them.
 | **Schema questions** | [`data/schema.sql`](data/schema.sql) — source of truth |
 | **Pydantic models** | [`data/models.py`](data/models.py) |
 | **System prompt** | [`agent/system_prompt.py`](agent/system_prompt.py) |
-| **Onboarding a user** | [`onboarding/checklist.md`](onboarding/checklist.md), [`scripts/provision_user.py`](scripts/provision_user.py) |
+| **Onboarding a user** | [`onboarding/checklist.md`](onboarding/checklist.md), [`scripts/provision_user.py`](scripts/provision_user.py). Member-level tracking lives in `~/Projects/moon_baby/docs-local/user-tracker.csv` (gitignored) — never in this repo. |
 
 ---
 
@@ -93,6 +93,7 @@ In rough priority order — read what's relevant to your task, not all of them.
 6. **Service key stays server-side.** Never expose `SUPABASE_SERVICE_KEY` to any client or log it.
 7. **No writes to memory without parent confirmation.** Every `family_memory` mutation flows through `pending_memories` + Telegram confirmation + `audit_log`.
 8. **Member → Family lookup is the only path to data.** Unknown `chat_id` → polite "you don't appear to be registered" reply, no data, no inference.
+9. **No PII in the public repo.** Caregiver emails, Telegram `chat_id` values, `member_id` UUIDs, and the baby's real name **never** appear in tracked files, commit messages, PR descriptions, or any GitHub-visible artifact. The "Goldie" placeholder convention for the baby name generalises: operational tracking with real identifiers lives in `~/Projects/moon_baby/docs-local/` (gitignored). Hale's own founder email in legacy files is the one accepted exception — but no new disclosures of any caregiver beyond him. If you're about to write a commit message containing an email, a chat_id, or a UUID identifying a real person, stop and route the data to the local tracker instead.
 
 ---
 

@@ -17,7 +17,7 @@ id,category,criterion_short,status,verified_date,verified_by,notes
 4.1,UX trust,Zero embarrassing messages,red,,,Hale review — any incident voids ADR-0004 compression
 4.2,UX trust,No false positives causing mute,red,,,Self-report — hard gate
 4.3,UX trust,Fiona demo + first impression positive,red,,,Note date and reaction in user-tracker.csv — hard gate
-4.4,UX trust,Fiona provisioned + logs ≥3 events in parallel,red,,,Flips to green once add_member.py runs + Fiona logs 3 events
+4.4,UX trust,Fiona provisioned + logs ≥3 events in parallel,yellow,2026-05-25,Hale,Caregiver provisioned 2026-05-25 via add_member.py; flips green after 3 events logged on moon_baby. Member-level details in docs-local/user-tracker.csv.
 4.5,UX trust,Voice consistent across Hale and Fiona chats,red,,,Hale + Fiona compare interactions side-by-side — hard gate
 5.1,Security,Cross-family RLS test exists and runs on PRs,green,2026-05-24,Hale,tests/test_rls.py covers all Sprint 2 tables; CI wiring is Phase A task
 5.2,Security,No secrets in git history,green,2026-05-24,Hale,Verified: git log -p shows no real key values
