@@ -134,7 +134,7 @@
 - [ ] End-of-day summary generation
 
 ### Sprint 2.5 — Newsletter delivery channels (mid-sprint addition, 2026-05-24)
-Surfaced during founder dogfooding: the daily summary is hard to re-find in a Telegram chat full of voice-memo replies. Adding email as a parallel channel before Fiona Switchover Gate so the gate verifies the channel parents will actually use long-term. See [ADR-0002](decisions/0002-newsletter-delivery-channels.md).
+Surfaced during founder dogfooding: the daily summary is hard to re-find in a Telegram chat full of voice-memo replies. Adding email as a parallel channel before Fiona Switchover Gate so the gate verifies the channel parents will actually use long-term. See [ADR-0006](decisions/0006-newsletter-delivery-channels.md).
 
 - [ ] Migration 007: `members.email`, `families.newsletter_channel`
 - [ ] Resend integration (`jobs/email_delivery.py`)

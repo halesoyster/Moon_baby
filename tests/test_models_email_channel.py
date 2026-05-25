@@ -1,6 +1,6 @@
 """
 Pydantic-layer validation for the email + newsletter_channel additions
-introduced by ADR-0002 / migration 007. Mirrors the DB CHECK constraints.
+introduced by ADR-0006 / migration 007. Mirrors the DB CHECK constraints.
 """
 
 from __future__ import annotations

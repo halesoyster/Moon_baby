@@ -1,7 +1,7 @@
 -- Migration: 007_newsletter_email
 -- Sprint: 2.5 (mid-Sprint-2 addition, 2026-05-24)
 -- Added: 2026-05-24
--- ADR: docs/decisions/0002-newsletter-delivery-channels.md
+-- ADR: docs/decisions/0006-newsletter-delivery-channels.md
 -- Purpose: Add email as a newsletter delivery channel alongside Telegram.
 --          The daily-summary newsletter currently delivers to Telegram only.
 --          Founder dogfooding surfaced that digests are hard to re-find in a
@@ -63,7 +63,7 @@ ALTER TABLE members
     );
 
 COMMENT ON COLUMN members.email IS
-    'Per-member email for newsletter delivery. Nullable. Lowercase. Used only when families.newsletter_channel is ''email'' or ''both''. PII but not a credential — RLS-scoped, not encrypted. See ADR-0002.';
+    'Per-member email for newsletter delivery. Nullable. Lowercase. Used only when families.newsletter_channel is ''email'' or ''both''. PII but not a credential — RLS-scoped, not encrypted. See ADR-0006.';
 
 
 -- ---------------------------------------------------------------------------
@@ -81,4 +81,4 @@ ALTER TABLE families
     CHECK (newsletter_channel IN ('telegram', 'email', 'both'));
 
 COMMENT ON COLUMN families.newsletter_channel IS
-    'Newsletter delivery channel for this family. ''telegram'' (default, current behavior), ''email'' (Resend), or ''both''. Scoped to newsletters only — detector messages and memory-confirmation prompts always go to Telegram. See ADR-0002.';
+    'Newsletter delivery channel for this family. ''telegram'' (default, current behavior), ''email'' (Resend), or ''both''. Scoped to newsletters only — detector messages and memory-confirmation prompts always go to Telegram. See ADR-0006.';

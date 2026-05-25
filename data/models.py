@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 # Mirrors the DB CHECK in members.email. Coarse format check — we don't pull
 # in `email-validator` (Pydantic's EmailStr) because the dep would be the
 # largest one in this file's transitive tree and the value is only ever
-# used to address a Resend send. See ADR-0002.
+# used to address a Resend send. See ADR-0006.
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -78,7 +78,7 @@ class NewsletterChannel(str, Enum):
     """
     Newsletter delivery channel for a family. Scope is newsletters only —
     detector messages, gap alerts, and memory-confirmation prompts always
-    use Telegram because they need inline keyboards. See ADR-0002.
+    use Telegram because they need inline keyboards. See ADR-0006.
     """
     TELEGRAM = "telegram"
     EMAIL    = "email"
@@ -213,7 +213,7 @@ class Member(BaseModel):
     family_id:  str
     chat_id:    str                         # Telegram chat_id; the routing key
     name:       str
-    email:      Optional[str] = None        # newsletter recipient; see ADR-0002
+    email:      Optional[str] = None        # newsletter recipient; see ADR-0006
     role:       MemberRole = MemberRole.PARENT
     active:     bool       = True
     created_at: datetime   = Field(default_factory=datetime.utcnow)

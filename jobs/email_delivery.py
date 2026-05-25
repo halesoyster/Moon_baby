@@ -4,7 +4,7 @@ moon_baby — Email newsletter delivery (Resend)
 Sends the daily-summary newsletter to a recipient address via the Resend
 HTTPS API. No SDK dependency — one POST per send.
 
-Privacy notes (see ADR-0002):
+Privacy notes (see ADR-0006):
 - Subject line never contains the baby name. Inbox previews on iOS/Android
   show the first ~100 chars of the body, so the body leads with the date
   and totals; the name appears only after the preview window.
