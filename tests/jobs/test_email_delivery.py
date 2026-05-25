@@ -85,7 +85,7 @@ def test_wrap_html_escapes_ampersands():
 
 
 def test_wrap_html_has_no_images_or_tracking():
-    # ADR-0002 commits to no images and no tracking pixels.
+    # ADR-0006 commits to no images and no tracking pixels.
     html = _wrap_html("body text", "Wed May 24")
     assert "<img" not in html.lower()
     assert "tracking" not in html.lower()

@@ -382,7 +382,7 @@ async def _deliver_to_member(
 
     Returns True if at least one channel succeeded for this member.
 
-    Rules (see ADR-0002):
+    Rules (see ADR-0006):
       - 'telegram': send Telegram only.
       - 'email':    send email only. If member has no email recorded, log a
                     WARN and fall back to Telegram (a single-channel family
@@ -566,7 +566,7 @@ async def run_daily_summary(family_id: str, conn: asyncpg.Connection) -> None:
     )
 
     # Send to all active members per the family's newsletter_channel.
-    # See ADR-0002 for dispatch rules.
+    # See ADR-0006 for dispatch rules.
     members = await conn.fetch(
         "SELECT chat_id, email FROM members WHERE family_id = $1 AND active = TRUE",
         family_id,
