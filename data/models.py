@@ -9,12 +9,20 @@ Install: pip install pydantic>=2.0
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
+
+
+# Mirrors the DB CHECK in members.email. Coarse format check — we don't pull
+# in `email-validator` (Pydantic's EmailStr) because the dep would be the
+# largest one in this file's transitive tree and the value is only ever
+# used to address a Resend send. See ADR-0002.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 # ---------------------------------------------------------------------------
@@ -64,6 +72,27 @@ class NewsletterFrequency(str, Enum):
     WEEKLY  = "weekly"
     MONTHLY = "monthly"
     NONE    = "none"
+
+
+class NewsletterChannel(str, Enum):
+    """
+    Newsletter delivery channel for a family. Scope is newsletters only —
+    detector messages, gap alerts, and memory-confirmation prompts always
+    use Telegram because they need inline keyboards. See ADR-0002.
+    """
+    TELEGRAM = "telegram"
+    EMAIL    = "email"
+    BOTH     = "both"
+
+
+class DailyDetail(str, Enum):
+    """
+    Daily-summary depth (email rendering only — Telegram stays brief).
+    BRIEF = KPI cards + prose. DETAILED appends the per-type event list
+    with member attribution. Migration 008.
+    """
+    BRIEF    = "brief"
+    DETAILED = "detailed"
 
 
 class FeedingMode(str, Enum):
@@ -146,6 +175,8 @@ class Family(BaseModel):
     persona_tone:         PersonaTone       = PersonaTone.WARM_ENCOURAGING
     preferred_sources:    list[str]         = Field(default_factory=lambda: ["AAP"])
     newsletter_frequency: NewsletterFrequency = NewsletterFrequency.WEEKLY
+    newsletter_channel:   NewsletterChannel = NewsletterChannel.TELEGRAM
+    daily_detail:         DailyDetail       = DailyDetail.BRIEF
     alert_threshold_hours: int              = 2
     feeding_mode:         FeedingMode       = FeedingMode.BREASTFEEDING_ONLY
     created_at:           datetime          = Field(default_factory=datetime.utcnow)
@@ -182,9 +213,22 @@ class Member(BaseModel):
     family_id:  str
     chat_id:    str                         # Telegram chat_id; the routing key
     name:       str
+    email:      Optional[str] = None        # newsletter recipient; see ADR-0002
     role:       MemberRole = MemberRole.PARENT
     active:     bool       = True
     created_at: datetime   = Field(default_factory=datetime.utcnow)
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_and_validate_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        v = v.strip().lower()
+        if not v:
+            return None
+        if not _EMAIL_RE.match(v):
+            raise ValueError(f"Invalid email format: {v!r}")
+        return v
 
 
 class Event(BaseModel):
@@ -279,9 +323,12 @@ class ProvisionRequest(BaseModel):
     persona_tone:         PersonaTone      = PersonaTone.WARM_ENCOURAGING
     preferred_sources:    list[str]        = Field(default_factory=lambda: ["AAP"])
     newsletter_frequency: NewsletterFrequency = NewsletterFrequency.WEEKLY
+    newsletter_channel:   NewsletterChannel = NewsletterChannel.TELEGRAM
+    daily_detail:         DailyDetail       = DailyDetail.BRIEF
     alert_threshold_hours: int             = 2
 
     # Primary member fields
     member_name: str
     member_chat_id: str
+    member_email: Optional[str] = None
     member_role: MemberRole = MemberRole.PARENT

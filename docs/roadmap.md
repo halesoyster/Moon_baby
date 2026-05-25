@@ -1,6 +1,6 @@
 # moon_baby — Product Roadmap
 
-**Last updated:** 2026-05-14
+**Last updated:** 2026-05-24
 
 ---
 
@@ -132,6 +132,17 @@
 - [ ] `scripts/provision_user.py` — adds new user to system
 - [ ] Basic event store (SQLite or Postgres)
 - [ ] End-of-day summary generation
+
+### Sprint 2.5 — Newsletter delivery channels (mid-sprint addition, 2026-05-24)
+Surfaced during founder dogfooding: the daily summary is hard to re-find in a Telegram chat full of voice-memo replies. Adding email as a parallel channel before Fiona Switchover Gate so the gate verifies the channel parents will actually use long-term. See [ADR-0002](decisions/0002-newsletter-delivery-channels.md).
+
+- [ ] Migration 007: `members.email`, `families.newsletter_channel`
+- [ ] Resend integration (`jobs/email_delivery.py`)
+- [ ] `jobs/daily_summary.py` honors `newsletter_channel` (`telegram` | `email` | `both`)
+- [ ] Provisioning script collects email + channel
+- [ ] Tests for channel dispatch + email delivery + provisioning
+- [ ] Resend sending-domain verification (SPF + DKIM) — one-time DNS setup
+- [ ] Fiona Switchover Gate Criterion 3.4 updated to verify *configured* channel
 
 ### Before Private Beta
 - [ ] Multi-tenant Telegram bot (single bot, `chat_id` routing)

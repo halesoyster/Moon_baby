@@ -1,7 +1,7 @@
 -- moon_baby — Database Schema
--- Version: 0.3.0
+-- Version: 0.4.1
 -- Dialect: PostgreSQL (Supabase)
--- Updated: 2026-05-20
+-- Updated: 2026-05-24
 --
 -- This file is the source of truth for what the database currently is.
 -- data/migrations/*.sql is the source of truth for how it got there.
@@ -39,6 +39,20 @@ CREATE TABLE families (
     preferred_sources   JSONB NOT NULL DEFAULT '["AAP"]',
     newsletter_frequency TEXT DEFAULT 'weekly'
                             CHECK (newsletter_frequency IN ('daily', 'weekly', 'monthly', 'none')),
+
+    -- Delivery channel for the daily-summary / weekly newsletter.
+    -- Scope: newsletters only. Detector messages, gap alerts, and the
+    -- Edit/Save/Skip memory-confirmation flow always use Telegram because
+    -- they require inline keyboards. See ADR-0002 (Migration 007).
+    newsletter_channel  TEXT NOT NULL DEFAULT 'telegram'
+                            CHECK (newsletter_channel IN ('telegram', 'email', 'both')),
+
+    -- Daily-summary depth (email only — Telegram is always brief).
+    -- 'brief' = KPI cards + prose only. 'detailed' = appends chronological
+    -- per-type event list with member attribution. Migration 008.
+    daily_detail        TEXT NOT NULL DEFAULT 'brief'
+                            CHECK (daily_detail IN ('brief', 'detailed')),
+
     alert_threshold_hours INTEGER NOT NULL DEFAULT 2,
 
     -- Feeding mode: drives parsing context + reminder auto-provisioning
@@ -76,6 +90,18 @@ CREATE TABLE members (
     family_id           UUID NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
     chat_id             TEXT NOT NULL UNIQUE,   -- Telegram chat_id; primary routing key
     name                TEXT NOT NULL,
+    -- Newsletter recipient email. Nullable — a family on 'telegram' channel
+    -- needs no email; a member on a 'both'-channel family without an email
+    -- falls back to Telegram. Lowercase + format-checked at the DB layer;
+    -- real validation is Pydantic EmailStr. See ADR-0002 (Migration 007).
+    email               TEXT
+                            CHECK (
+                                email IS NULL
+                                OR (
+                                    email = lower(email)
+                                    AND email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+                                )
+                            ),
     role                TEXT NOT NULL DEFAULT 'parent'
                             CHECK (role IN ('parent', 'nanny', 'grandparent', 'other')),
 

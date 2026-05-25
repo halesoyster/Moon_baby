@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 
 from agent.summary_prompt import build_summary_render_prompt
 from detectors.baselines import baby_age_weeks, feed_count_range
+from jobs.email_delivery import build_subject, send_newsletter_email
 
 load_dotenv()
 
@@ -187,6 +188,106 @@ async def _agg_diapers(
     return {"wet": int(row["wet"]), "dirty": int(row["dirty"])}
 
 
+def _summarize_event(event_type: str, parsed: dict | None) -> str:
+    """
+    One-line per-event summary for the detailed appendix. Reads from
+    parsed_data JSONB. Forgiving — returns 'logged' if shape is missing.
+    """
+    parsed = parsed or {}
+    if event_type == "feed":
+        method = parsed.get("method")
+        if method == "breast":
+            parts = []
+            dur = parsed.get("duration_minutes")
+            if dur:
+                parts.append(f"{int(dur)}m")
+            parts.append("breast")
+            side = parsed.get("side")
+            if side:
+                parts.append(f"({side})")
+            return " ".join(parts) or "breast feed"
+        if method == "bottle":
+            parts = []
+            vol = parsed.get("volume_oz")
+            if vol:
+                # Show 1 decimal only when needed
+                vol_s = f"{vol:g}"
+                parts.append(f"{vol_s}oz")
+            parts.append("bottle")
+            return " ".join(parts) or "bottle feed"
+        if method == "solid":
+            return "solids"
+        return "feed"
+    if event_type == "sleep":
+        dur = parsed.get("duration_minutes")
+        if dur:
+            h, m = divmod(int(dur), 60)
+            if h and m:
+                return f"{h}h {m}m"
+            return f"{h}h" if h else f"{m}m"
+        return "sleep"
+    if event_type == "diaper":
+        kind = parsed.get("diaper_type")
+        return kind or "diaper"
+    if event_type == "supplement":
+        kind = parsed.get("kind") or parsed.get("name")
+        if kind == "vitamin_d":
+            return "Vitamin D"
+        if kind == "vitamin_k":
+            return "Vitamin K"
+        return _esc_supp(kind) if kind else "supplement"
+    return event_type
+
+
+def _esc_supp(s: str) -> str:
+    """Tiny helper for supplement kind names — title-case, underscores → spaces."""
+    return s.replace("_", " ").title()
+
+
+async def _fetch_events_by_type(
+    family_id: str,
+    start: datetime,
+    end: datetime,
+    tz_str: str,
+    conn: asyncpg.Connection,
+) -> dict:
+    """
+    Pull today's events with member attribution, grouped by event_type and
+    sorted chronologically within each group. Returns the dict shape that
+    jobs/email_delivery._event_list_block expects:
+      {feed: [{time_local, summary, member_name}, ...], sleep: [...], ...}
+    """
+    rows = await conn.fetch(
+        """
+        SELECT e.event_type, e.event_timestamp, e.parsed_data,
+               m.name AS member_name
+          FROM events e
+          JOIN members m ON m.member_id = e.logged_by_member_id
+         WHERE e.family_id = $1
+           AND e.event_timestamp >= $2
+           AND e.event_timestamp <  $3
+         ORDER BY e.event_timestamp
+        """,
+        family_id, start, end,
+    )
+    tz = ZoneInfo(tz_str or "UTC")
+    out: dict[str, list] = {}
+    for r in rows:
+        local_t = r["event_timestamp"].astimezone(tz)
+        parsed = r["parsed_data"]
+        # parsed_data is JSONB — asyncpg returns it as already-decoded dict
+        # if you registered a codec, otherwise as a JSON string. Be tolerant.
+        if isinstance(parsed, str):
+            parsed = json.loads(parsed)
+        kind = r["event_type"]
+        out.setdefault(kind, []).append({
+            "time_local": local_t.strftime("%H:%M"),
+            "summary": _summarize_event(kind, parsed),
+            "member_name": r["member_name"],
+        })
+    return out
+
+
 async def _agg_notable(
     family_id: str, start: datetime, end: datetime, conn: asyncpg.Connection
 ) -> dict:
@@ -265,6 +366,82 @@ async def _send_telegram(chat_id: str, text: str) -> bool:
         return True
 
 
+async def _deliver_to_member(
+    *,
+    channel: str,
+    member,  # asyncpg.Record with chat_id, email
+    content: str,
+    subject: str,
+    date_label: str,
+    render_data: dict | None = None,
+    agent_name: str | None = None,
+    events_by_type: dict | None = None,
+) -> bool:
+    """
+    Dispatch a newsletter to one member per the family's newsletter_channel.
+
+    Returns True if at least one channel succeeded for this member.
+
+    Rules (see ADR-0002):
+      - 'telegram': send Telegram only.
+      - 'email':    send email only. If member has no email recorded, log a
+                    WARN and fall back to Telegram (a single-channel family
+                    should not have a silent delivery hole).
+      - 'both':     send both. Success is OR — at least one succeeded.
+
+    `render_data` is the structured payload that lets the email renderer
+    produce KPI cards + AAP pill + delta arrows. Telegram is unaffected.
+    """
+    chat_id = member["chat_id"]
+    email = member["email"]
+
+    if channel == "telegram":
+        return await _send_telegram(chat_id, content)
+
+    if channel == "email":
+        if not email:
+            log.warning(
+                "daily_summary: family on 'email' channel but member chat=%s "
+                "has no email recorded; falling back to Telegram",
+                chat_id,
+            )
+            return await _send_telegram(chat_id, content)
+        return await send_newsletter_email(
+            to_email=email,
+            subject=subject,
+            body_text=content,
+            date_label=date_label,
+            render_data=render_data,
+            agent_name=agent_name,
+            events_by_type=events_by_type,
+        )
+
+    if channel == "both":
+        tg_ok = await _send_telegram(chat_id, content)
+        em_ok = False
+        if email:
+            em_ok = await send_newsletter_email(
+                to_email=email,
+                subject=subject,
+                body_text=content,
+                date_label=date_label,
+                render_data=render_data,
+                agent_name=agent_name,
+                events_by_type=events_by_type,
+            )
+        else:
+            log.info(
+                "daily_summary: 'both' channel but member chat=%s has no "
+                "email; Telegram-only for this member",
+                chat_id,
+            )
+        return tg_ok or em_ok
+
+    log.error("daily_summary: unknown newsletter_channel %r; skipping send",
+              channel)
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Main job logic
 # ---------------------------------------------------------------------------
@@ -277,7 +454,8 @@ async def run_daily_summary(family_id: str, conn: asyncpg.Connection) -> None:
     family = await conn.fetchrow(
         """
         SELECT family_id, baby_name, baby_dob, timezone,
-               newsletter_frequency, agent_name, persona_tone, feeding_mode
+               newsletter_frequency, newsletter_channel, daily_detail,
+               agent_name, persona_tone, feeding_mode
           FROM families
          WHERE family_id = $1
         """,
@@ -289,6 +467,9 @@ async def run_daily_summary(family_id: str, conn: asyncpg.Connection) -> None:
     freq = family["newsletter_frequency"] or "weekly"
     if freq == "none":
         return
+
+    channel = family["newsletter_channel"] or "telegram"
+    detail_mode = family["daily_detail"] or "brief"
 
     tz = ZoneInfo(family["timezone"] or "UTC")
     local_now = now.astimezone(tz)
@@ -339,6 +520,9 @@ async def run_daily_summary(family_id: str, conn: asyncpg.Connection) -> None:
             "nap_count": sleep["nap_count"],
             "total_duration": _format_duration(sleep["total_min"]),
             "longest_stretch": _format_duration(sleep["longest_stretch_min"]),
+            # Raw minutes exposed for the email renderer's highlight thresholds
+            # (e.g. "🌟 longest stretch over 2 hours"). Claude doesn't use it.
+            "longest_stretch_min": sleep["longest_stretch_min"],
         },
         "diapers": diapers,
         "yesterday": {
@@ -381,18 +565,41 @@ async def run_daily_summary(family_id: str, conn: asyncpg.Connection) -> None:
         content,
     )
 
-    # Send to all active members
+    # Send to all active members per the family's newsletter_channel.
+    # See ADR-0002 for dispatch rules.
     members = await conn.fetch(
-        "SELECT chat_id FROM members WHERE family_id = $1 AND active = TRUE",
+        "SELECT chat_id, email FROM members WHERE family_id = $1 AND active = TRUE",
         family_id,
     )
-    all_sent = True
-    for m in members:
-        ok = await _send_telegram(m["chat_id"], content)
-        if not ok:
-            all_sent = False
 
-    if all_sent and members:
+    date_label = local_now.strftime("%a %b %-d")
+    subject = build_subject(date_label)
+
+    # Fetch the detailed event list only if the family opted in. Avoids the
+    # extra DB round-trip and JOIN cost for brief-mode families (the default).
+    events_by_type: dict | None = None
+    if detail_mode == "detailed" and channel in ("email", "both"):
+        events_by_type = await _fetch_events_by_type(
+            family_id, today_start, today_end,
+            family["timezone"] or "UTC", conn,
+        )
+
+    any_sent = False
+    for m in members:
+        sent_for_member = await _deliver_to_member(
+            channel=channel,
+            member=m,
+            content=content,
+            subject=subject,
+            date_label=date_label,
+            render_data=data,
+            agent_name=family["agent_name"] or "Luna",
+            events_by_type=events_by_type,
+        )
+        if sent_for_member:
+            any_sent = True
+
+    if any_sent:
         await conn.execute(
             "UPDATE newsletters SET sent_at = $1 WHERE newsletter_id = $2",
             now, newsletter_id,
@@ -404,12 +611,12 @@ async def run_daily_summary(family_id: str, conn: asyncpg.Connection) -> None:
         VALUES ($1, 'newsletter_sent', $2)
         """,
         family_id,
-        f"daily:{local_date_str}",
+        f"daily:{local_date_str}:{channel}",
     )
 
     log.info(
-        "daily_summary: sent for family %s (%s), %d members",
-        family_id, local_date_str, len(members),
+        "daily_summary: sent for family %s (%s) via %s, %d members",
+        family_id, local_date_str, channel, len(members),
     )
 
 

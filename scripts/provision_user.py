@@ -191,6 +191,19 @@ def collect_family_info() -> dict:
     freq_choice = prompt("Choose frequency", "1")
     newsletter_frequency = freq_opts.get(freq_choice, "weekly")
 
+    print("  Newsletter delivery channel (see ADR-0002):")
+    channel_opts = {"1": "telegram", "2": "email", "3": "both"}
+    for k, v in channel_opts.items():
+        print(f"    {k}. {v}" + (" (default)" if k == "1" else ""))
+    channel_choice = prompt("Choose channel", "1")
+    newsletter_channel = channel_opts.get(channel_choice, "telegram")
+
+    print("  Daily summary depth:")
+    print("    1. brief    — KPI cards + prose (default)")
+    print("    2. detailed — also appends a chronological event list per type")
+    detail_choice = prompt("Choose depth", "1")
+    daily_detail = {"1": "brief", "2": "detailed"}.get(detail_choice, "brief")
+
     alert_hours = prompt("Gap alert threshold (hours before flagging missed feed)", "2")
     try:
         alert_hours = int(alert_hours)
@@ -213,15 +226,31 @@ def collect_family_info() -> dict:
         "persona_tone":          persona_tone,
         "preferred_sources":     json.dumps(sources),
         "newsletter_frequency":  newsletter_frequency,
+        "newsletter_channel":    newsletter_channel,
+        "daily_detail":          daily_detail,
         "alert_threshold_hours": alert_hours,
         "feeding_mode":          feeding_mode,
     }
 
 
-def collect_member_info(family_id: str, label: str = "Primary Caregiver") -> dict:
+def collect_member_info(
+    family_id: str,
+    label: str = "Primary Caregiver",
+    *,
+    newsletter_channel: str = "telegram",
+) -> dict:
     print(f"\n👤  {label}")
     name    = prompt("Name")
     chat_id = prompt("Telegram chat_id (have them send /start to the bot first)")
+
+    email_required = newsletter_channel in ("email", "both")
+    email_label = (
+        "Email (required for selected newsletter channel)"
+        if email_required
+        else "Email (optional — leave blank if not using email newsletter)"
+    )
+    email = prompt(email_label, required=email_required).strip().lower() or None
+
     print("  Role:")
     role    = prompt_choice("Choose role", VALID_ROLES, "1")
     return {
@@ -229,6 +258,7 @@ def collect_member_info(family_id: str, label: str = "Primary Caregiver") -> dic
         "family_id": family_id,
         "chat_id":   chat_id,
         "name":      name,
+        "email":     email,
         "role":      role,
     }
 
@@ -248,9 +278,10 @@ async def write_to_db(family: dict, members: list[dict]) -> None:
                 """
                 INSERT INTO families
                     (family_id, baby_name, baby_dob, agent_name, persona_tone,
-                     preferred_sources, newsletter_frequency, alert_threshold_hours,
-                     feeding_mode, created_at, updated_at)
-                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11)
+                     preferred_sources, newsletter_frequency, newsletter_channel,
+                     daily_detail, alert_threshold_hours, feeding_mode,
+                     created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13)
                 """,
                 uuid.UUID(family["family_id"]),
                 family["baby_name"],
@@ -259,6 +290,8 @@ async def write_to_db(family: dict, members: list[dict]) -> None:
                 family["persona_tone"],
                 family["preferred_sources"],  # already JSON string
                 family["newsletter_frequency"],
+                family["newsletter_channel"],
+                family["daily_detail"],
                 family["alert_threshold_hours"],
                 family["feeding_mode"],
                 now,
@@ -317,13 +350,15 @@ async def write_to_db(family: dict, members: list[dict]) -> None:
             for m in members:
                 await conn.execute(
                     """
-                    INSERT INTO members (member_id, family_id, chat_id, name, role, created_at)
-                    VALUES ($1, $2, $3, $4, $5, $6)
+                    INSERT INTO members
+                        (member_id, family_id, chat_id, name, email, role, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)
                     """,
                     uuid.UUID(m["member_id"]),
                     uuid.UUID(m["family_id"]),
                     m["chat_id"],
                     m["name"],
+                    m.get("email"),
                     m["role"],
                     now,
                 )
@@ -353,7 +388,7 @@ def print_summary(family: dict, members: list[dict]) -> None:
     print(f"  Agent:    {family['agent_name']} · {family['persona_tone']}")
     print(f"  Sources:  {', '.join(sources)}")
     print(f"  Feeding:  {feeding_label}")
-    print(f"  Newsletter: {family['newsletter_frequency']}")
+    print(f"  Newsletter: {family['newsletter_frequency']} via {family['newsletter_channel']} ({family['daily_detail']})")
     print(f"  Gap alert: {family['alert_threshold_hours']}h")
     if suggested_reminders:
         print(f"  Auto-reminders ({len(suggested_reminders)}):")
@@ -362,7 +397,8 @@ def print_summary(family: dict, members: list[dict]) -> None:
             print(f"    • {r['name']} ({r['frequency'].replace('_',' ')}){note}")
     for i, m in enumerate(members):
         label = "Primary" if i == 0 else "Secondary"
-        print(f"  {label}: {m['name']} ({m['role']}) — chat_id: {m['chat_id']}")
+        email_part = f", email: {m['email']}" if m.get("email") else ""
+        print(f"  {label}: {m['name']} ({m['role']}) — chat_id: {m['chat_id']}{email_part}")
 
 
 def print_next_steps(family: dict, members: list[dict]) -> None:
@@ -394,11 +430,16 @@ async def _run() -> None:
     print(f"  Supabase: {os.environ.get('SUPABASE_URL', '(SUPABASE_URL not set)')}\n")
 
     family  = collect_family_info()
-    members = [collect_member_info(family["family_id"], "Primary Caregiver")]
+    channel = family["newsletter_channel"]
+    members = [collect_member_info(
+        family["family_id"], "Primary Caregiver", newsletter_channel=channel,
+    )]
 
     add_second = prompt("\nAdd a second caregiver?", "n").lower()
     if add_second in ("y", "yes"):
-        members.append(collect_member_info(family["family_id"], "Second Caregiver"))
+        members.append(collect_member_info(
+            family["family_id"], "Second Caregiver", newsletter_channel=channel,
+        ))
 
     print_summary(family, members)
 
