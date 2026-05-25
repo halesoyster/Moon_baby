@@ -22,7 +22,7 @@ id,category,criterion_short,status,verified_date,verified_by,notes
 5.1,Security,Cross-family RLS test exists and runs on PRs,green,2026-05-24,Hale,tests/test_rls.py covers all Sprint 2 tables; CI wiring is Phase A task
 5.2,Security,No secrets in git history,green,2026-05-24,Hale,Verified: git log -p shows no real key values
 5.3,Security,audit_log covers every memory transition,yellow,,,waived per ADR-0004; will accumulate during dual-stack
-5.4,Security,No injection patterns logged,red,,,check_for_injection middleware lands in Sprint 3 (Theme 3 chore)
+5.4,Security,No injection patterns logged,yellow,,,check_for_injection helper landed in Sprint 3; 7-day observation window pending
 5.5,Security,SUPABASE_SERVICE_KEY never logged or surfaced,red,,,Grep all log output for literal key value — hard gate
 6.1,Founder decision,Hale uses new stack daily for 7+ days,yellow,,,waived per ADR-0004; monitoring target
 6.2,Founder decision,Hale prefers new stack for 2+ weeks,yellow,,,waived per ADR-0004; revisited at Phase B close (~2026-06-01)

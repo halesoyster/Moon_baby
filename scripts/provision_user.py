@@ -23,10 +23,14 @@ import os
 import sys
 import uuid
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import asyncpg
 from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from agent.welcome import render_welcome
 
 load_dotenv()
 
@@ -94,19 +98,6 @@ FEEDING_MODE_REMINDERS = {
         {"name": "Weekly digest",    "frequency": "weekly",      "notes": None},
     ],
 }
-
-WELCOME_MESSAGE_TEMPLATE = (
-    "👋 Welcome to moon_baby!\n\n"
-    "I'm {agent_name}, your baby care assistant. "
-    "You can tell me about {baby_name}'s feeds, sleep, and diapers anytime — "
-    "just speak naturally.\n\n"
-    "Try something like:\n"
-    "• \"She just finished nursing on the left side, about 15 minutes\"\n"
-    "• \"He's been asleep since 2pm\"\n"
-    "• \"Wet diaper, nothing unusual\"\n\n"
-    "I'll handle the rest. Type /summary anytime for today's overview. 🌙"
-)
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -416,7 +407,7 @@ def print_next_steps(family: dict, members: list[dict]) -> None:
     print(f"   5. Check back in 48h — see onboarding/checklist.md")
     print(f"\n💬  Welcome message to send:")
     print("─" * 50)
-    print(WELCOME_MESSAGE_TEMPLATE.format(agent_name=agent_name, baby_name=baby_name))
+    print(render_welcome(agent_name, baby_name))
     print("─" * 50)
 
 

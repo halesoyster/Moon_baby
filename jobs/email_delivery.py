@@ -732,10 +732,13 @@ async def send_newsletter_email(
             await client.aclose()
 
 
-def build_subject(date_label: str) -> str:
+def build_subject(date_label: str, kind: str = "daily") -> str:
     """
     Privacy-safe subject line. No baby name; the date is enough for the
     parent to recognize the message in their inbox without leaking
     identifying info to a lock-screen preview.
+
+    `kind` is "daily" (default) or "weekly". Other values pass through as
+    the descriptor — e.g. build_subject("Jun", kind="monthly") works.
     """
-    return f"Your moon_baby daily summary — {date_label}"
+    return f"Your moon_baby {kind} summary — {date_label}"
