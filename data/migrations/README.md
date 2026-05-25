@@ -48,3 +48,6 @@ Until any of those is true, the cost of the framework exceeds the benefit. This 
 | 003 | [`003_events_supplement_type.sql`](003_events_supplement_type.sql) | 2 | Extend `events.event_type` CHECK to include `'supplement'` (vitamin D/K logging) |
 | 004 | [`004_member_edit_state.sql`](004_member_edit_state.sql) | 2 | `members.pending_edit_id` + `pending_edit_started_at` for the Edit-flow state machine |
 | 005 | [`005_family_memory_archive.sql`](005_family_memory_archive.sql) | 2 | New `family_memory_archive` table + RLS for the 50-entry threshold archival |
+| 006 | [`006_audit_log_rls.sql`](006_audit_log_rls.sql) | 2 | Add RLS policy to `audit_log` so `moon_baby_app` can write/read its own family's rows |
+| 007 | [`007_newsletter_email.sql`](007_newsletter_email.sql) | 2.5 | `members.email` + `families.newsletter_channel` for email-based newsletter delivery (ADR-0002) |
+| 008 | [`008_family_daily_detail.sql`](008_family_daily_detail.sql) | 2.5 | `families.daily_detail` (brief \| detailed) — per-family toggle for the daily-summary depth |
