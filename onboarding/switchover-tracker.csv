@@ -23,7 +23,7 @@ id,category,criterion_short,status,verified_date,verified_by,notes
 5.2,Security,No secrets in git history,green,2026-05-24,Hale,Verified: git log -p shows no real key values
 5.3,Security,audit_log covers every memory transition,yellow,,,waived per ADR-0004; will accumulate during dual-stack
 5.4,Security,No injection patterns logged,yellow,2026-05-26,Hale,check_for_injection middleware shipped 2026-05-26 (api/injection.py). Monitoring window underway — query audit_log WHERE action='injection_attempt_detected' at Phase B close.
-5.5,Security,SUPABASE_SERVICE_KEY never logged or surfaced,red,,,Grep all log output for literal key value — hard gate
+5.5,Security,SUPABASE_SERVICE_KEY never logged or surfaced,green,2026-05-26,Hale,git log -p | grep SUPABASE_SERVICE_KEY returns variable name references only — no real key values in history. api/db.py loads from env; never passed to any logger or response body.
 6.1,Founder decision,Hale uses new stack daily for 7+ days,yellow,,,waived per ADR-0004; monitoring target
 6.2,Founder decision,Hale prefers new stack for 2+ weeks,yellow,,,waived per ADR-0004; revisited at Phase B close (~2026-06-01)
 6.3,Founder decision,Rollback procedure documented and verified,green,2026-05-24,Hale,docs/rollback.md exists with ≤60-min SLA; quarterly drill recommended

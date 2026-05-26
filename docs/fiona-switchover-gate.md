@@ -140,11 +140,11 @@ For portfolio defensibility:
 
 ---
 
-## Open questions (resolve before Phase B)
+## Open questions — resolved 2026-05-26
 
-- Do we migrate Fiona's OpenCLAW event history into the new `events` table, or do we fresh-start her data? **Recommendation:** fresh-start. OpenCLAW data was unstructured; reconstruction will likely introduce more noise than value. Document the decision as an ADR.
-- Does Fiona's switchover require her to set her own preferences (persona, sources), or do we copy Hale's? **Recommendation:** ask her once during Phase B onboarding; default to Hale's settings until she changes them.
-- What's the trigger for declaring Phase D? A specific date, a feedback threshold, or a quiet weeks count? **Recommendation:** 14 consecutive days of Phase C with no regression reports.
+- **Data migration** — fresh-start confirmed. OpenCLAW history not imported; reconstruction would introduce noise without improving detector patterns. Rationale documented in [ADR-0005](decisions/0005-fiona-data-migration.md).
+- **Fiona's preferences** — default to Hale's family row settings. Hale confirms with Fiona during Phase B week 1; any mismatches corrected then. No blocking onboarding step. Rationale in [ADR-0005](decisions/0005-fiona-data-migration.md).
+- **Phase D trigger** — 14 consecutive days of Phase C with no regression reports and no request to revert. Both founders confirm via iMessage; date documented in `onboarding/switchover-tracker.csv` row 6.4.
 
 ---
 
