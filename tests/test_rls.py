@@ -81,91 +81,96 @@ async def seed_and_cleanup():
     now = datetime.now(timezone.utc)
     today = date.today()
 
-    # families
-    for fam_id in (FAM_A, FAM_B):
-        await conn.execute(
-            """
-            INSERT INTO families
-                (family_id, baby_name, baby_dob, agent_name, persona_tone,
-                 feeding_mode, alert_threshold_hours, timezone, created_at, updated_at)
-            VALUES ($1, $2, $3, 'TestLuna', 'warm_encouraging',
-                    'breastfeeding_only', 4, 'America/Denver', $4, $4)
-            """,
-            uuid.UUID(fam_id), f"TestBaby-{fam_id[:6]}", today, now,
-        )
-        await conn.execute(
-            "INSERT INTO family_memory (family_id, content) VALUES ($1, '')",
-            uuid.UUID(fam_id),
-        )
+    # Wrap the multi-table seed in a single transaction: if any insert fails
+    # the whole thing rolls back so we never leave half-seeded families that
+    # the post-yield cleanup couldn't reach. The session-scoped sweeper in
+    # tests/conftest.py is the second line of defense (process kills, etc.).
+    async with conn.transaction():
+        # families
+        for fam_id in (FAM_A, FAM_B):
+            await conn.execute(
+                """
+                INSERT INTO families
+                    (family_id, baby_name, baby_dob, agent_name, persona_tone,
+                     feeding_mode, alert_threshold_hours, timezone, created_at, updated_at)
+                VALUES ($1, $2, $3, 'TestLuna', 'warm_encouraging',
+                        'breastfeeding_only', 4, 'America/Denver', $4, $4)
+                """,
+                uuid.UUID(fam_id), f"TestBaby-{fam_id[:6]}", today, now,
+            )
+            await conn.execute(
+                "INSERT INTO family_memory (family_id, content) VALUES ($1, '')",
+                uuid.UUID(fam_id),
+            )
 
-    # members
-    for fam_id, mem_id in ((FAM_A, MEM_A), (FAM_B, MEM_B)):
-        await conn.execute(
-            """
-            INSERT INTO members (member_id, family_id, chat_id, name, role, created_at)
-            VALUES ($1, $2, $3, $4, 'parent', $5)
-            """,
-            uuid.UUID(mem_id), uuid.UUID(fam_id),
-            f"test_chat_{fam_id[:8]}", f"TestUser-{fam_id[:6]}", now,
-        )
-        # conversations
-        await conn.execute(
-            """
-            INSERT INTO conversations (family_id, member_id, role, content, created_at)
-            VALUES ($1, $2, 'user', 'rls test message', $3)
-            """,
-            uuid.UUID(fam_id), uuid.UUID(mem_id), now,
-        )
+        # members
+        for fam_id, mem_id in ((FAM_A, MEM_A), (FAM_B, MEM_B)):
+            await conn.execute(
+                """
+                INSERT INTO members (member_id, family_id, chat_id, name, role, created_at)
+                VALUES ($1, $2, $3, $4, 'parent', $5)
+                """,
+                uuid.UUID(mem_id), uuid.UUID(fam_id),
+                f"test_chat_{fam_id[:8]}", f"TestUser-{fam_id[:6]}", now,
+            )
+            # conversations
+            await conn.execute(
+                """
+                INSERT INTO conversations (family_id, member_id, role, content, created_at)
+                VALUES ($1, $2, 'user', 'rls test message', $3)
+                """,
+                uuid.UUID(fam_id), uuid.UUID(mem_id), now,
+            )
 
-    # events (Sprint 2)
-    for fam_id, mem_id, evt_id in (
-        (FAM_A, MEM_A, EVT_A),
-        (FAM_B, MEM_B, EVT_B),
-    ):
-        await conn.execute(
-            """
-            INSERT INTO events
-                (event_id, family_id, logged_by_member_id,
-                 event_type, event_timestamp, parsed_data, created_at)
-            VALUES ($1, $2, $3, 'feed', $4, $5::jsonb, $4)
-            """,
-            uuid.UUID(evt_id), uuid.UUID(fam_id), uuid.UUID(mem_id),
-            now, json.dumps({"notes": "rls test"}),
-        )
+        # events (Sprint 2)
+        for fam_id, mem_id, evt_id in (
+            (FAM_A, MEM_A, EVT_A),
+            (FAM_B, MEM_B, EVT_B),
+        ):
+            await conn.execute(
+                """
+                INSERT INTO events
+                    (event_id, family_id, logged_by_member_id,
+                     event_type, event_timestamp, parsed_data, created_at)
+                VALUES ($1, $2, $3, 'feed', $4, $5::jsonb, $4)
+                """,
+                uuid.UUID(evt_id), uuid.UUID(fam_id), uuid.UUID(mem_id),
+                now, json.dumps({"notes": "rls test"}),
+            )
 
-    # detectors (Sprint 2)
-    for fam_id in (FAM_A, FAM_B):
-        await conn.execute(
-            """
-            INSERT INTO detectors (detector_id, family_id, enabled, created_at, updated_at)
-            VALUES ('feed_gap', $1, TRUE, $2, $2)
-            """,
-            uuid.UUID(fam_id), now,
-        )
+        # detectors (Sprint 2)
+        for fam_id in (FAM_A, FAM_B):
+            await conn.execute(
+                """
+                INSERT INTO detectors (detector_id, family_id, enabled, created_at, updated_at)
+                VALUES ('feed_gap', $1, TRUE, $2, $2)
+                """,
+                uuid.UUID(fam_id), now,
+            )
 
-    # pending_memories (Sprint 2)
-    for fam_id, pend_id in ((FAM_A, PEND_A), (FAM_B, PEND_B)):
-        await conn.execute(
-            """
-            INSERT INTO pending_memories
-                (pending_id, family_id, proposed_by, detector_id,
-                 section, proposed_text, status, created_at, updated_at)
-            VALUES ($1, $2, 'agent', 'feed_gap', 'baby_patterns',
-                    'rls test proposal', 'pending', $3, $3)
-            """,
-            uuid.UUID(pend_id), uuid.UUID(fam_id), now,
-        )
+        # pending_memories (Sprint 2)
+        for fam_id, pend_id in ((FAM_A, PEND_A), (FAM_B, PEND_B)):
+            await conn.execute(
+                """
+                INSERT INTO pending_memories
+                    (pending_id, family_id, proposed_by, detector_id,
+                     section, proposed_text, status, created_at, updated_at)
+                VALUES ($1, $2, 'agent', 'feed_gap', 'baby_patterns',
+                        'rls test proposal', 'pending', $3, $3)
+                """,
+                uuid.UUID(pend_id), uuid.UUID(fam_id), now,
+            )
 
-    # family_memory_archive (Sprint 2)
-    for fam_id, arch_id in ((FAM_A, ARCH_A), (FAM_B, ARCH_B)):
-        await conn.execute(
-            """
-            INSERT INTO family_memory_archive
-                (archive_id, family_id, archived_section, archived_text, archived_at)
-            VALUES ($1, $2, 'baby_patterns', 'rls test archive', $3)
-            """,
-            uuid.UUID(arch_id), uuid.UUID(fam_id), now,
-        )
+        # family_memory_archive (Sprint 2)
+        for fam_id, arch_id in ((FAM_A, ARCH_A), (FAM_B, ARCH_B)):
+            await conn.execute(
+                """
+                INSERT INTO family_memory_archive
+                    (archive_id, family_id, archived_section, archived_text, archived_at)
+                VALUES ($1, $2, 'baby_patterns', 'rls test archive', $3)
+                """,
+                uuid.UUID(arch_id), uuid.UUID(fam_id), now,
+            )
 
     await conn.close()
 
