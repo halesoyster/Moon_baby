@@ -1,7 +1,7 @@
 # moon_baby — Fiona Switchover Gate
 
-**Last updated:** 2026-05-20
-**Status:** Active checkpoint, target window: end of Sprint 2 → 2 weeks post-Sprint 2
+**Last updated:** 2026-05-26
+**Status:** Active checkpoint — Phase B underway as of 2026-05-25
 
 ---
 
@@ -44,7 +44,7 @@ Track current state in [`docs/sprint2-brief.html`](sprint2-brief.html) → Switc
 |---|---|---|
 | 2.1 | Hale logs all 3 event types (feed, sleep, diaper) daily for 7 consecutive days on the new stack; all logs are correctly structured in `events` | Query DB; spot-check `parsed_data` against raw transcripts |
 | 2.2 | Parsing accuracy ≥ OpenCLAW: <5% error rate on a 50-message sample, judged by Hale | Hale's manual review; log errors in `docs/product-feedback.md` |
-| 2.3 | Clarifying-question flow handles all 3 feeding modes (breastfeeding_only, bottle_breastmilk, combo) correctly | Send a deliberately-vague message in each mode; verify the right single follow-up |
+| 2.3 | ~~Clarifying-question flow handles all 3 feeding modes correctly~~ **WAIVED** — deferred to Sprint 3. Phase B proceeds without it; vague messages may produce a second agent prompt rather than a structured follow-up. Acceptable for Phase B/C testing. Decision recorded: 2026-05-26. | N/A — verify Sprint 3 delivery instead |
 | 2.4 | Agent replies maintain tone and persona consistency across at least 20 consecutive interactions | Hale's gut check + spot-check; no tone breaks reported in `product-feedback.md` |
 | 2.5 | `family_memory.md` injection produces noticeably contextual replies (at least 3 examples where the agent's reply clearly references stored memory) | Hale documents the examples in `product-feedback.md` under "Shipped" |
 
@@ -75,7 +75,7 @@ Track current state in [`docs/sprint2-brief.html`](sprint2-brief.html) → Switc
 | 5.1 | Cross-family RLS test exists and runs on every PR | Test file + CI config present; one PR with the test failing → blocked → fixed |
 | 5.2 | All secrets in env vars; none in git history | `git log -p \| grep -i -E "(supabase_service_key\|telegram_bot_token\|anthropic)"` returns no real values |
 | 5.3 | `audit_log` has entries for every memory state transition during the 7-day test window | Query distinct `action` values from `audit_log` for the period; spot-check |
-| 5.4 | No injection patterns logged against the new stack during the 7-day parallel test | If a `check_for_injection` log helper is in place, query it; if not, this becomes a Sprint 3 prereq instead |
+| 5.4 | No injection patterns logged against the new stack during the 7-day parallel test | Query `audit_log` WHERE `action = 'injection_attempt_detected'` for the test window — expect zero rows or clearly benign false positives. (`check_for_injection` middleware shipped 2026-05-26 in `api/injection.py`.) |
 | 5.5 | `SUPABASE_SERVICE_KEY` has never been logged or surfaced in any client-visible response | Grep all log output for the literal key; should return nothing |
 
 ### Category 6 — Founder decision criteria
@@ -93,12 +93,12 @@ Track current state in [`docs/sprint2-brief.html`](sprint2-brief.html) → Switc
 
 Once the gate clears, switchover doesn't happen instantly. We move through four phases. The same plan generalizes to every future user added to Alpha and Beta.
 
-### Phase A — Parallel founder testing (current state)
+### Phase A — Parallel founder testing ✅ complete
 **Who:** Hale on moon_baby new stack + OpenCLAW; Fiona only on OpenCLAW.
 **Duration:** Sprint 1 → end of Sprint 2.
 **Exit criterion:** Sprint 2 deliverables complete; Hale has 7+ days of daily use on the new stack.
 
-### Phase B — Fiona dual-stack
+### Phase B — Fiona dual-stack ← current state (started 2026-05-25)
 **Who:** Fiona is provisioned on moon_baby; her OpenCLAW bot stays active. Both bots receive her messages; she logs in both as she likes for at least 7 days.
 **Duration:** 7 days minimum.
 **Exit criterion:** Fiona prefers moon_baby for at least 5 of those 7 days (self-report); criteria 4.3–4.5 above are green.

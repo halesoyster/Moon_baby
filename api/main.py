@@ -41,6 +41,7 @@ from api.db import (
     resolve_family,
     save_message,
 )
+from api.injection import check_for_injection
 from api.middleware import set_rls_context
 from data.models import Family, Member
 
@@ -608,6 +609,24 @@ async def telegram_webhook(request: Request) -> dict:
 
                 # ── 3. Load member row early (needed for edit state check) ──
                 member_row = await _load_member_row(member_id, conn)
+
+                # ── 3b. Injection detection (audit only — no blocking) ──
+                matched = check_for_injection(text)
+                if matched:
+                    log.warning(
+                        "Injection patterns detected family=%s member=%s patterns=%s",
+                        family_id, member_id, matched,
+                    )
+                    await conn.execute(
+                        """
+                        INSERT INTO audit_log
+                            (family_id, member_id, action, new_value)
+                        VALUES ($1, $2, 'injection_attempt_detected', $3)
+                        """,
+                        uuid.UUID(family_id),
+                        uuid.UUID(member_id),
+                        ", ".join(matched),
+                    )
 
                 # ── 4. /memory command — API layer, not the agent ──
                 text_lower = text.lower().strip()

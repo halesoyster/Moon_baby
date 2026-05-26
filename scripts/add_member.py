@@ -29,6 +29,8 @@ from typing import Optional
 import asyncpg
 from dotenv import load_dotenv
 
+from agent.welcome import render_welcome
+
 load_dotenv()
 
 
@@ -40,18 +42,6 @@ VALID_ROLES = {
     "3": "grandparent",
     "4": "other",
 }
-
-WELCOME_MESSAGE_TEMPLATE = (
-    "👋 Welcome to moon_baby!\n\n"
-    "I'm {agent_name}, your baby care assistant. "
-    "You can tell me about {baby_name}'s feeds, sleep, and diapers anytime — "
-    "just speak naturally.\n\n"
-    "Try something like:\n"
-    "• \"She just finished nursing on the left side, about 15 minutes\"\n"
-    "• \"He's been asleep since 2pm\"\n"
-    "• \"Wet diaper, nothing unusual\"\n\n"
-    "I'll handle the rest. Type /summary anytime for today's overview. 🌙"
-)
 
 
 def prompt(label: str, default: Optional[str] = None, required: bool = True) -> str:
@@ -193,7 +183,7 @@ def print_welcome(family: dict, member_id: uuid.UUID, member: dict) -> None:
     print(f"   family_id:  {family['family_id']}")
     print(f"\n💬  Welcome message to send to {member['name']}:")
     print("─" * 50)
-    print(WELCOME_MESSAGE_TEMPLATE.format(
+    print(render_welcome(
         agent_name=family["agent_name"],
         baby_name=family["baby_name"],
     ))
