@@ -1,5 +1,7 @@
 # 🌙 moon_baby
 
+[![CI](https://github.com/halesoyster/Moon_baby/actions/workflows/ci.yml/badge.svg)](https://github.com/halesoyster/Moon_baby/actions/workflows/ci.yml)
+
 **Hands-free baby tracking powered by a Claude AI agent.**
 
 moon_baby lets new parents log feeds, sleep, and diapers by leaving a voice memo — no manual entry, no app to open mid-feed. A conversational AI agent parses the memo, logs the event, and responds in a warm, customizable voice.
