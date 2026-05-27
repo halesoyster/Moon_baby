@@ -22,10 +22,9 @@ That's a logged feed event. No tapping required.
 
 ## See It In Action
 
-<!-- Drop a screenshot or screen recording here -->
-<!-- Suggested: place file at docs/assets/screenshot.png and update the path below -->
+<img width="1370" height="646" alt="image" src="https://github.com/user-attachments/assets/21949f96-6e77-4e41-9c51-1077babe6315" />
 
-![moon_baby conversation preview](docs/assets/screenshot.png)
+
 
 ---
 
