@@ -6,7 +6,7 @@ id,category,criterion_short,status,verified_date,verified_by,notes
 1.5,Technical reliability,Unit + integration tests green,green,2026-05-24,Hale,Integration suite landed in PR #6 (commit 1560167)
 2.1,Functional parity,Hale logs all 3 event types for 7 days,yellow,,,waived per ADR-0004; monitoring target during compressed Phase B
 2.2,Functional parity,Parsing accuracy ≥ OpenCLAW (<5% error),red,,,50-message manual review by Hale — hard gate
-2.3,Functional parity,All 3 feeding modes parse correctly,red,,,Send one ambiguous message per mode — hard gate (or explicit waiver per Sprint 3 brief Theme 3)
+2.3,Functional parity,All 3 feeding modes parse correctly,waived,2026-05-26,Hale,Explicitly waived per Sprint 3 brief Theme 3 recommendation. Clarifying-question flow deferred to Sprint 3. Phase B proceeds without it; vague messages may produce a second agent prompt. Decision recorded in fiona-switchover-gate.md 2026-05-26.
 2.4,Functional parity,Tone consistency across 20+ interactions,yellow,,,waived per ADR-0004; monitoring target — tripwire on any tone break
 2.5,Functional parity,Memory injection produces contextual replies,red,,,Document 3 examples in product-feedback.md — hard gate
 3.1,Adaptive memory,≥2 detectors fired + ≥1 memory saved,yellow,,,waived per ADR-0004; will accumulate naturally during dual-stack
@@ -17,13 +17,13 @@ id,category,criterion_short,status,verified_date,verified_by,notes
 4.1,UX trust,Zero embarrassing messages,red,,,Hale review — any incident voids ADR-0004 compression
 4.2,UX trust,No false positives causing mute,red,,,Self-report — hard gate
 4.3,UX trust,Fiona demo + first impression positive,red,,,Note date and reaction in user-tracker.csv — hard gate
-4.4,UX trust,Fiona provisioned + logs ≥3 events in parallel,red,,,Flips to green once add_member.py runs + Fiona logs 3 events
+4.4,UX trust,Fiona provisioned + logs ≥3 events in parallel,yellow,2026-05-25,Hale,Caregiver provisioned 2026-05-25 via add_member.py; flips green after 3 events logged on moon_baby. Member-level details in docs-local/user-tracker.csv.
 4.5,UX trust,Voice consistent across Hale and Fiona chats,red,,,Hale + Fiona compare interactions side-by-side — hard gate
 5.1,Security,Cross-family RLS test exists and runs on PRs,green,2026-05-24,Hale,tests/test_rls.py covers all Sprint 2 tables; CI wiring is Phase A task
 5.2,Security,No secrets in git history,green,2026-05-24,Hale,Verified: git log -p shows no real key values
 5.3,Security,audit_log covers every memory transition,yellow,,,waived per ADR-0004; will accumulate during dual-stack
-5.4,Security,No injection patterns logged,red,,,check_for_injection middleware lands in Sprint 3 (Theme 3 chore)
-5.5,Security,SUPABASE_SERVICE_KEY never logged or surfaced,red,,,Grep all log output for literal key value — hard gate
+5.4,Security,No injection patterns logged,yellow,2026-05-26,Hale,check_for_injection middleware shipped 2026-05-26 (api/injection.py). Monitoring window underway — query audit_log WHERE action='injection_attempt_detected' at Phase B close.
+5.5,Security,SUPABASE_SERVICE_KEY never logged or surfaced,green,2026-05-26,Hale,git log -p | grep SUPABASE_SERVICE_KEY returns variable name references only — no real key values in history. api/db.py loads from env; never passed to any logger or response body.
 6.1,Founder decision,Hale uses new stack daily for 7+ days,yellow,,,waived per ADR-0004; monitoring target
 6.2,Founder decision,Hale prefers new stack for 2+ weeks,yellow,,,waived per ADR-0004; revisited at Phase B close (~2026-06-01)
 6.3,Founder decision,Rollback procedure documented and verified,green,2026-05-24,Hale,docs/rollback.md exists with ≤60-min SLA; quarterly drill recommended

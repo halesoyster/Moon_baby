@@ -1,5 +1,7 @@
 # 🌙 moon_baby
 
+[![CI](https://github.com/halesoyster/Moon_baby/actions/workflows/ci.yml/badge.svg)](https://github.com/halesoyster/Moon_baby/actions/workflows/ci.yml)
+
 **Hands-free baby tracking powered by a Claude AI agent.**
 
 moon_baby lets new parents log feeds, sleep, and diapers by leaving a voice memo — no manual entry, no app to open mid-feed. A conversational AI agent parses the memo, logs the event, and responds in a warm, customizable voice.
@@ -34,11 +36,13 @@ That's a logged feed event. No tapping required.
 
 | Layer | Tool |
 |---|---|
-| Voice transcription | Wispr |
+| Voice capture | Wispr (phone) → Telegram voice note |
+| Voice transcription | OpenAI Whisper API (`whisper-1`); local whisper-cli fallback |
 | Messaging interface | Telegram bot |
-| AI agent | Claude (Anthropic) |
-| Agent orchestration | OpenCLAW |
-| Data storage | TBD (S3 / structured DB) |
+| AI agent | Claude `claude-sonnet-4-6` (Anthropic) |
+| Agent orchestration | FastAPI + asyncpg (custom) |
+| Data storage | Supabase — Postgres with Row Level Security |
+| Hosting | Render |
 
 ---
 
@@ -54,17 +58,16 @@ See [`docs/roadmap.md`](docs/roadmap.md) for the full stage breakdown.
 
 ```
 moon_baby/
-├── README.md                  # You are here
-├── docs/
-│   ├── product-brief.md       # Full feature set, SWOT, open questions
-│   ├── architecture.md        # How the pieces connect
-│   └── roadmap.md             # Stages, user counts, cost framework
-├── agent/                     # Core agent logic and prompt templates
-├── integrations/
-│   └── telegram/              # Telegram bot wiring (to be deprecated)
-├── data/                      # Data models and schemas
-├── scripts/                   # Provisioning and ops scripts
-└── onboarding/                # User onboarding tracker and checklist
+├── README.md
+├── api/                       # FastAPI app — webhook, agent loop, state machines
+├── agent/                     # System prompt, summary/observation prompts, welcome
+├── detectors/                 # Scheduled pattern detectors (feed_gap, awake_window, …)
+├── jobs/                      # Scheduled jobs (daily summary, observe_patterns)
+├── data/                      # Pydantic models + schema.sql (migrations in data/migrations/)
+├── scripts/                   # Provisioning and ops scripts (provision_user, add_member)
+├── tests/                     # Unit + integration test suite
+├── docs/                      # Architecture, sprint briefs, ADRs, security model
+└── onboarding/                # Onboarding checklist + switchover tracker
 ```
 
 ---

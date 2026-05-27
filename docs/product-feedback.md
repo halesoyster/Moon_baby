@@ -85,10 +85,10 @@ OpenCLAW uses a core identity markdown file that the agent reads on every sessio
 Each family unit should have a living `family_memory.md` file that the agent reads as part of its system prompt context and updates over time. This gives the agent adaptive intelligence on top of raw event logging.
 
 Examples of what it should learn and retain:
-- *Baby patterns:* "Goldie typically feeds every 2–2.5 hours during the day, sleeps in 3-hour stretches at night"
+- *Baby patterns:* "Cleo typically feeds every 2–2.5 hours during the day, sleeps in 3-hour stretches at night"
 - *Family preferences:* "Fiona prefers brief responses; Hale likes more detail"
 - *Common phrasing:* "When Hale says 'she went down', he means sleep, not diaper"
-- *Anomalies worth remembering:* "Goldie had a growth spurt week 6 — feeds increased to every 90 min for 3 days"
+- *Anomalies worth remembering:* "Cleo had a growth spurt week 6 — feeds increased to every 90 min for 3 days"
 - *Pediatrician notes:* "Dr. Smith said to watch weight gain at 2-month visit"
 
 **Implementation note:**  
