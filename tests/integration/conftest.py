@@ -102,47 +102,51 @@ async def test_family(db_conn):
     member_id = str(uuid.uuid4())
     chat_id = f"inttest_{family_id[:8]}"
 
-    await db_conn.execute(
-        """
-        INSERT INTO families
-            (family_id, baby_name, baby_dob, agent_name, persona_tone,
-             feeding_mode, alert_threshold_hours, timezone, created_at, updated_at)
-        VALUES ($1, 'IntTestBaby', $2, 'TestLuna', 'warm_encouraging',
-                'breastfeeding_only', 3.5, 'UTC', $3, $3)
-        """,
-        uuid.UUID(family_id), date(2026, 1, 15), now,
-    )
-    await db_conn.execute(
-        """
-        INSERT INTO family_memory (family_id, content, entry_count)
-        VALUES ($1, '', 0)
-        """,
-        uuid.UUID(family_id),
-    )
-    await db_conn.execute(
-        """
-        INSERT INTO members
-            (member_id, family_id, chat_id, name, role, created_at)
-        VALUES ($1, $2, $3, 'IntTestUser', 'parent', $4)
-        """,
-        uuid.UUID(member_id), uuid.UUID(family_id), chat_id, now,
-    )
-    await db_conn.execute(
-        """
-        INSERT INTO detectors
-            (detector_id, family_id, enabled, threshold_value, created_at, updated_at)
-        VALUES ('feed_gap', $1, TRUE, 3.5, $2, $2)
-        """,
-        uuid.UUID(family_id), now,
-    )
-    await db_conn.execute(
-        """
-        INSERT INTO detectors
-            (detector_id, family_id, enabled, threshold_value, created_at, updated_at)
-        VALUES ('awake_window', $1, TRUE, 90, $2, $2)
-        """,
-        uuid.UUID(family_id), now,
-    )
+    # Wrap the multi-row seed in a transaction: if any insert fails the
+    # whole thing rolls back, so we never leave a partially-seeded family
+    # the post-yield cleanup can't reach.
+    async with db_conn.transaction():
+        await db_conn.execute(
+            """
+            INSERT INTO families
+                (family_id, baby_name, baby_dob, agent_name, persona_tone,
+                 feeding_mode, alert_threshold_hours, timezone, created_at, updated_at)
+            VALUES ($1, 'IntTestBaby', $2, 'TestLuna', 'warm_encouraging',
+                    'breastfeeding_only', 3.5, 'UTC', $3, $3)
+            """,
+            uuid.UUID(family_id), date(2026, 1, 15), now,
+        )
+        await db_conn.execute(
+            """
+            INSERT INTO family_memory (family_id, content, entry_count)
+            VALUES ($1, '', 0)
+            """,
+            uuid.UUID(family_id),
+        )
+        await db_conn.execute(
+            """
+            INSERT INTO members
+                (member_id, family_id, chat_id, name, role, created_at)
+            VALUES ($1, $2, $3, 'IntTestUser', 'parent', $4)
+            """,
+            uuid.UUID(member_id), uuid.UUID(family_id), chat_id, now,
+        )
+        await db_conn.execute(
+            """
+            INSERT INTO detectors
+                (detector_id, family_id, enabled, threshold_value, created_at, updated_at)
+            VALUES ('feed_gap', $1, TRUE, 3.5, $2, $2)
+            """,
+            uuid.UUID(family_id), now,
+        )
+        await db_conn.execute(
+            """
+            INSERT INTO detectors
+                (detector_id, family_id, enabled, threshold_value, created_at, updated_at)
+            VALUES ('awake_window', $1, TRUE, 90, $2, $2)
+            """,
+            uuid.UUID(family_id), now,
+        )
 
     yield {
         "family_id": family_id,

@@ -21,6 +21,7 @@ to happen before that lands, so this script exists to unblock it.
 
 import argparse
 import os
+import re
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -43,6 +44,13 @@ VALID_ROLES = {
     "4": "other",
 }
 
+# Hide families seeded by tests/test_rls.py and tests/integration/conftest.py
+# from the interactive chooser. tests/conftest.py sweeps these on session
+# start + finish, but this filter is defense-in-depth in case a sweep is
+# skipped or a script run lands between seed and teardown. Explicit
+# --family-id lookups bypass the filter so dev access to a test family
+# remains possible.
+_TEST_BABY_NAME_RE = re.compile(r"^(IntTestBaby|TestBaby-[0-9a-f]{6})$")
 
 def prompt(label: str, default: Optional[str] = None, required: bool = True) -> str:
     suffix = f" [{default}]" if default else ""
@@ -83,24 +91,34 @@ async def pick_family(conn, family_id_arg: Optional[str]) -> dict:
         sys.exit(1)
 
     if family_id_arg:
+        # Explicit --family-id bypasses the test-family filter so a dev can
+        # still target a test family on purpose.
         for f in families:
             if str(f["family_id"]) == family_id_arg:
                 return f
         print(f"\n  ❌  family_id {family_id_arg} not found.\n")
         sys.exit(1)
 
-    if len(families) == 1:
-        f = families[0]
+    chooser = [f for f in families if not _TEST_BABY_NAME_RE.match(f["baby_name"])]
+    if not chooser:
+        print(
+            "\n  ❌  No non-test families found. Run scripts/provision_user.py first, "
+            "or pass --family-id to target a test family explicitly.\n"
+        )
+        sys.exit(1)
+
+    if len(chooser) == 1:
+        f = chooser[0]
         print(f"\n  Using only family: {f['baby_name']}  ({f['family_id']})")
         return f
 
     print("\n👨‍👩‍👧  Families:")
-    for i, f in enumerate(families, start=1):
+    for i, f in enumerate(chooser, start=1):
         print(f"    {i}. {f['baby_name']}  (agent: {f['agent_name']})  {f['family_id']}")
     raw = prompt("Choose family number", "1")
     try:
         idx = int(raw) - 1
-        return families[idx]
+        return chooser[idx]
     except (ValueError, IndexError):
         print("\n  ❌  Invalid selection.\n")
         sys.exit(1)
