@@ -1,9 +1,12 @@
 """
-moon_baby — welcome message
+moon_baby — Welcome message renderer.
 
-Single source of truth for the new-member welcome message.
-Used by scripts/provision_user.py, scripts/add_member.py, and (Sprint 3)
-the bot's /start <code> handler in api/main.py.
+Single source of truth for the new-caregiver greeting. Used by:
+- scripts/provision_user.py (founder creates a new family)
+- scripts/add_member.py (founder adds a caregiver to an existing family)
+- api/main.py /start <code> handler (Sprint 3 invitation redemption)
+
+Keep this lightweight — no DB access, no agent calls. Pure string render.
 """
 
 WELCOME_MESSAGE_TEMPLATE = (
@@ -20,4 +23,8 @@ WELCOME_MESSAGE_TEMPLATE = (
 
 
 def render_welcome(agent_name: str, baby_name: str) -> str:
-    return WELCOME_MESSAGE_TEMPLATE.format(agent_name=agent_name, baby_name=baby_name)
+    """Render the welcome message for a given family's agent + baby."""
+    return WELCOME_MESSAGE_TEMPLATE.format(
+        agent_name=agent_name,
+        baby_name=baby_name,
+    )

@@ -109,3 +109,110 @@ async def save_message(
         role,
         content,
     )
+
+
+# ---------------------------------------------------------------------------
+# Invitation flow (Sprint 3)
+# ---------------------------------------------------------------------------
+
+async def lookup_invitation(code: str, conn: asyncpg.Connection) -> dict | None:
+    """
+    Return the invitation row for `code`, or None. Pre-RLS lookup via the
+    SECURITY DEFINER function `lookup_invitation_by_code` — same pattern as
+    resolve_family.
+    """
+    row = await conn.fetchrow(
+        """
+        SELECT invite_code, family_id, name, role, email, expires_at, claimed_at
+          FROM lookup_invitation_by_code($1)
+        """,
+        code,
+    )
+    return dict(row) if row else None
+
+
+async def is_chat_id_provisioned(chat_id: str, conn: asyncpg.Connection) -> bool:
+    """True if this chat_id is already a member of any family."""
+    try:
+        await resolve_family(chat_id, conn)
+        return True
+    except ValueError:
+        return False
+
+
+async def claim_invitation_and_provision_member(
+    invitation: dict,
+    chat_id: str,
+    conn: asyncpg.Connection,
+) -> str:
+    """
+    Insert a new members row, mark the invitation claimed, write an audit_log
+    row. Caller MUST have set_rls_context() to invitation['family_id'] first.
+    Returns the new member_id (str).
+    """
+    import uuid as _uuid
+    from datetime import datetime, timezone
+
+    member_id = _uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    await conn.execute(
+        """
+        INSERT INTO members (member_id, family_id, chat_id, name, email, role, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        """,
+        member_id,
+        invitation["family_id"],
+        chat_id,
+        invitation["name"],
+        invitation["email"],
+        invitation["role"],
+        now,
+    )
+
+    await conn.execute(
+        """
+        UPDATE invitations
+           SET claimed_at = $1, claimed_by_chat_id = $2
+         WHERE invite_code = $3
+        """,
+        now,
+        chat_id,
+        invitation["invite_code"],
+    )
+
+    await conn.execute(
+        """
+        INSERT INTO audit_log
+            (family_id, member_id, action, field_changed, new_value)
+        VALUES ($1, $2, 'invitation_claimed', 'invite_code', $3)
+        """,
+        invitation["family_id"],
+        member_id,
+        invitation["invite_code"],
+    )
+
+    return str(member_id)
+
+
+async def record_invitation_claim_failure(
+    invitation: dict,
+    chat_id: str,
+    reason: str,
+    conn: asyncpg.Connection,
+) -> None:
+    """
+    Audit a failed claim attempt. Caller MUST have set_rls_context() to the
+    invitation's family_id first. For unknown-code failures (no family_id
+    available) the caller writes only to the application logger.
+    """
+    await conn.execute(
+        """
+        INSERT INTO audit_log
+            (family_id, action, field_changed, new_value)
+        VALUES ($1, 'invitation_claim_failed', $2, $3)
+        """,
+        invitation["family_id"],
+        reason,
+        f"{invitation['invite_code']} from chat_id={chat_id}",
+    )

@@ -31,13 +31,18 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 
 from agent.system_prompt import build_system_prompt
+from agent.welcome import render_welcome
 from api.agent import run_agent
 from api.db import (
+    claim_invitation_and_provision_member,
     close_pool,
     get_conn,
     init_pool,
+    is_chat_id_provisioned,
     load_conversation_history,
     load_family_memory,
+    lookup_invitation,
+    record_invitation_claim_failure,
     resolve_family,
     save_message,
 )
@@ -108,6 +113,7 @@ async def lifespan(app: FastAPI):
     from detectors.vitamin_k import start_scheduler as vitk_sched
     from jobs.daily_summary import start_scheduler as summary_sched
     from jobs.observe_patterns import start_scheduler as observe_sched
+    from jobs.weekly_newsletter import start_scheduler as weekly_sched
 
     await init_pool()
     log.info("DB pool initialised")
@@ -121,6 +127,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(vitd_sched(),      name="vitamin_d"),
         asyncio.create_task(vitk_sched(),      name="vitamin_k"),
         asyncio.create_task(summary_sched(),   name="daily_summary"),
+        asyncio.create_task(weekly_sched(),    name="weekly_newsletter"),
         asyncio.create_task(observe_sched(),   name="observe_patterns"),
     ]
     log.info("Started %d detector schedulers", len(tasks))
@@ -609,6 +616,14 @@ async def telegram_webhook(request: Request) -> dict:
     if not text:
         return {"ok": True}
 
+    # /start [<code>] — invitation redemption (Sprint 3). Must run BEFORE
+    # resolve_family() because the inviter's chat_id is by definition not yet
+    # a member of any family.
+    if text == "/start" or text.startswith("/start "):
+        code = text[len("/start"):].strip()
+        await _handle_start_command(chat_id, code)
+        return {"ok": True}
+
     # Collected inside the transaction, consumed after it commits
     reply: str = ""
     reply_markup: dict | None = None
@@ -1094,6 +1109,142 @@ async def _execute_archive(
         "Archived %d memory entries for family %s", len(to_archive), family_id
     )
     return len(to_archive)
+
+
+# ---------------------------------------------------------------------------
+# Invitation flow — /start [<code>] handler (Sprint 3 Theme 1)
+# ---------------------------------------------------------------------------
+
+async def _handle_start_command(chat_id: str, code: str) -> None:
+    """
+    Handle /start [<code>] from a Telegram client. Five cases:
+
+      1. Bare /start, unknown chat_id        → guide them to ask for an invite
+      2. Bare /start, already-provisioned     → friendly "you're already set up"
+      3. /start <code>, already-provisioned   → friendly "no need to use that link"
+      4. /start <code>, valid invite          → claim + welcome
+      5. /start <code>, expired/claimed/unknown → friendly rejection + audit if possible
+
+    Runs before resolve_family() in the webhook, so the inviter's chat_id
+    being unknown is expected, not an error.
+    """
+    try:
+        async for conn in get_conn():
+            # Case 1 + 2: bare /start
+            if not code:
+                async with conn.transaction():
+                    already = await is_chat_id_provisioned(chat_id, conn)
+                if already:
+                    await send_telegram_message(
+                        chat_id,
+                        "You're already set up — just talk to me anytime. "
+                        "Try /memory to see what I've learned, or /summary for today's overview.",
+                    )
+                else:
+                    await send_telegram_message(
+                        chat_id,
+                        "Hi! I'm moon_baby. You'll need an invite code to get started — "
+                        "ask the person who invited you to send the link they generated for you.",
+                    )
+                return
+
+            # Case 3: code provided, but chat_id is already in a family
+            async with conn.transaction():
+                already = await is_chat_id_provisioned(chat_id, conn)
+            if already:
+                await send_telegram_message(
+                    chat_id,
+                    "You're already set up — start logging anytime. "
+                    "(No need to use that invite link.)",
+                )
+                return
+
+            # Look up the invitation (pre-RLS, SECURITY DEFINER)
+            async with conn.transaction():
+                invitation = await lookup_invitation(code, conn)
+
+            # Case 5a: unknown code — no family_id to audit against
+            if not invitation:
+                log.info(
+                    "Invitation lookup failed: chat_id=%s code=%s (unknown)",
+                    chat_id,
+                    code,
+                )
+                await send_telegram_message(
+                    chat_id,
+                    "I don't recognise that invite code. Double-check what was sent to you, "
+                    "or ask for a fresh link.",
+                )
+                return
+
+            # Case 5b: already-claimed
+            if invitation["claimed_at"] is not None:
+                await _audit_failed_claim(invitation, chat_id, "already_claimed")
+                await send_telegram_message(
+                    chat_id,
+                    "That invite was already used. If that wasn't you, ask the sender for a new link.",
+                )
+                return
+
+            # Case 5c: expired
+            now = datetime.now(timezone.utc)
+            expires_at = invitation["expires_at"]
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at < now:
+                await _audit_failed_claim(invitation, chat_id, "expired")
+                await send_telegram_message(
+                    chat_id,
+                    "That invite has expired. Ask for a fresh link — they're good for 7 days.",
+                )
+                return
+
+            # Case 4: valid — claim under RLS, render welcome
+            async with conn.transaction():
+                await set_rls_context(conn, str(invitation["family_id"]))
+                member_id = await claim_invitation_and_provision_member(
+                    invitation, chat_id, conn,
+                )
+                family_row = await _load_family_row(
+                    str(invitation["family_id"]), conn
+                )
+
+            welcome = render_welcome(
+                family_row["agent_name"], family_row["baby_name"]
+            )
+            await send_telegram_message(chat_id, welcome)
+            log.info(
+                "Invitation claimed: code=%s chat_id=%s member=%s family=%s",
+                code,
+                chat_id,
+                member_id,
+                invitation["family_id"],
+            )
+    except Exception:
+        log.exception(
+            "Error handling /start command (chat_id=%s, code=%s)", chat_id, code
+        )
+        await send_telegram_message(
+            chat_id,
+            "Something went wrong on my end. Try the link again in a moment.",
+        )
+
+
+async def _audit_failed_claim(invitation: dict, chat_id: str, reason: str) -> None:
+    """Best-effort audit_log write for a failed claim attempt."""
+    try:
+        async for conn in get_conn():
+            async with conn.transaction():
+                await set_rls_context(conn, str(invitation["family_id"]))
+                await record_invitation_claim_failure(
+                    invitation, chat_id, reason, conn
+                )
+    except Exception:
+        log.warning(
+            "Failed to audit invitation claim failure: code=%s reason=%s",
+            invitation.get("invite_code"),
+            reason,
+        )
 
 
 # ---------------------------------------------------------------------------
