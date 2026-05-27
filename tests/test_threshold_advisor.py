@@ -17,7 +17,7 @@ from api.main import _extract_threshold_hints, _format_threshold_proposed_text
 # ---------------------------------------------------------------------------
 
 def test_feed_gap_every_x_hours():
-    hints = _extract_threshold_hints("Goldie feeds every 4 hours")
+    hints = _extract_threshold_hints("Cleo feeds every 4 hours")
     feed = [h for h in hints if h["detector_id"] == "feed_gap"]
     assert len(feed) == 1
     assert feed[0]["new_value"] == 4.0
@@ -31,7 +31,7 @@ def test_feed_gap_x_hours_between_feeds():
 
 
 def test_feed_gap_naturally_goes():
-    hints = _extract_threshold_hints("Goldie naturally goes 4hr between feeds")
+    hints = _extract_threshold_hints("Cleo naturally goes 4hr between feeds")
     feed = [h for h in hints if h["detector_id"] == "feed_gap"]
     assert len(feed) == 1
     assert feed[0]["new_value"] == 4.0
@@ -115,7 +115,7 @@ def test_awake_window_too_short_ignored():
 
 
 def test_no_awake_hint_in_unrelated_text():
-    hints = _extract_threshold_hints("Goldie feeds every 3 hours")
+    hints = _extract_threshold_hints("Cleo feeds every 3 hours")
     aw = [h for h in hints if h["detector_id"] == "awake_window"]
     assert len(aw) == 0
 
@@ -126,7 +126,7 @@ def test_no_awake_hint_in_unrelated_text():
 
 def test_both_hints_extracted():
     text = (
-        "Goldie feeds every 4 hours naturally. "
+        "Cleo feeds every 4 hours naturally. "
         "Her awake window is about 90 minutes before she needs a nap."
     )
     hints = _extract_threshold_hints(text)

@@ -46,7 +46,7 @@ from api.db import (
     resolve_family,
     save_message,
 )
-from api.injection_detection import check_for_injection, format_audit_value
+from api.injection import check_for_injection
 from api.middleware import set_rls_context
 from data.models import Family, Member
 
@@ -57,6 +57,13 @@ logging.basicConfig(level=logging.INFO)
 
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
+
+# Deduplication for Telegram webhook retries. Telegram retries if it doesn't
+# receive a 200 within ~60s; each retry carries the same update_id. Bounded
+# to avoid unbounded growth; cleared (not pruned) when full — safe because
+# retries arrive within seconds, not across server restarts.
+_SEEN_UPDATE_IDS: set[int] = set()
+_SEEN_IDS_MAX = 500
 
 WHISPER_CLI = os.environ.get("WHISPER_CLI", "/opt/homebrew/bin/whisper-cli")
 WHISPER_MODEL = os.environ.get(
@@ -570,6 +577,15 @@ def _row_to_member(row: dict) -> Member:
 async def telegram_webhook(request: Request) -> dict:
     body: dict[str, Any] = await request.json()
 
+    update_id = body.get("update_id")
+    if update_id is not None:
+        if update_id in _SEEN_UPDATE_IDS:
+            log.warning("Duplicate update_id %d — webhook retry dropped", update_id)
+            return {"ok": True}
+        _SEEN_UPDATE_IDS.add(update_id)
+        if len(_SEEN_UPDATE_IDS) > _SEEN_IDS_MAX:
+            _SEEN_UPDATE_IDS.clear()
+
     # Inline button taps come through here (Telegram sends them to /webhook
     # unless a separate /callback URL is configured)
     if "callback_query" in body:
@@ -625,28 +641,22 @@ async def telegram_webhook(request: Request) -> dict:
                 # ── 3. Load member row early (needed for edit state check) ──
                 member_row = await _load_member_row(member_id, conn)
 
-                # ── 3a. Injection detection (Sprint 3, gate criterion 5.4) ──
-                # Detection only — log to audit_log and continue. Does NOT
-                # mask or modify the message; the agent's safety anchor is
-                # still the primary defence. We're collecting telemetry on
-                # what gets attempted in real chats.
-                injection_matches = check_for_injection(text)
-                if injection_matches:
+                # ── 3b. Injection detection (audit only — no blocking) ──
+                matched = check_for_injection(text)
+                if matched:
+                    log.warning(
+                        "Injection patterns detected family=%s member=%s patterns=%s",
+                        family_id, member_id, matched,
+                    )
                     await conn.execute(
                         """
                         INSERT INTO audit_log
-                            (family_id, member_id, action, field_changed, new_value)
-                        VALUES ($1, $2, 'injection_detected', $3, $4)
+                            (family_id, member_id, action, new_value)
+                        VALUES ($1, $2, 'injection_attempt_detected', $3)
                         """,
                         uuid.UUID(family_id),
                         uuid.UUID(member_id),
-                        ",".join(m.pattern_name for m in injection_matches),
-                        format_audit_value(injection_matches),
-                    )
-                    log.info(
-                        "injection_detected: family=%s patterns=%s",
-                        family_id,
-                        [m.pattern_name for m in injection_matches],
+                        ", ".join(matched),
                     )
 
                 # ── 4. /memory command — API layer, not the agent ──

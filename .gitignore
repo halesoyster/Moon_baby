@@ -60,3 +60,11 @@ node_modules/
 # Morning brief artifacts — generated daily HTML + coverage log.
 # Personal to each developer; never commit.
 .brief/
+brief/
+
+# Local-only documentation — technical references + product-summary HTML
+# that live alongside the repo but never reach GitHub. See
+# ~/Projects/moon_baby/docs-local/README.md for the scope. Per the
+# repo-scope rule, planning notes, retros, design exploration, and tooling
+# docs live here instead of in /docs/ (which holds product-only content).
+docs-local/

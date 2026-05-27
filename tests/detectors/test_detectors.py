@@ -35,7 +35,7 @@ def _family(
 ) -> dict:
     return {
         "family_id": FAM_ID,
-        "baby_name": "Goldie",
+        "baby_name": "Cleo",
         "baby_dob": baby_dob or date(2026, 1, 15),
         "feeding_mode": feeding_mode,
         "timezone": timezone_str,

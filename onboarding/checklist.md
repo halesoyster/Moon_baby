@@ -6,7 +6,7 @@ Use this checklist for every new user added to the system. Complete each step in
 
 ## Before Inviting the User
 
-- [ ] User added to `user-tracker.csv` with name, contact, and invite date
+- [ ] User added to `docs-local/user-tracker.csv` with name, contact, and invite date
 - [ ] Baby info collected: name, date of birth
 - [ ] User's preferred agent persona noted (default: "warm and encouraging")
 - [ ] Preferred sources noted (default: AAP)
@@ -41,7 +41,7 @@ Use this checklist for every new user added to the system. Complete each step in
 - [ ] No parsing errors reported
 - [ ] User understands how to trigger end-of-day summary
 - [ ] User added to newsletter distribution (if applicable)
-- [ ] `onboarding_date` and `first_log_date` updated in `user-tracker.csv`
+- [ ] `onboarding_date` and `first_log_date` updated in `docs-local/user-tracker.csv`
 
 ---
 

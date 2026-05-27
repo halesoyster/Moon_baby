@@ -31,7 +31,6 @@ from typing import Optional
 import asyncpg
 from dotenv import load_dotenv
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent.welcome import render_welcome
 
 load_dotenv()
@@ -186,7 +185,10 @@ def print_welcome(family: dict, member_id: uuid.UUID, member: dict) -> None:
     print(f"   family_id:  {family['family_id']}")
     print(f"\n💬  Welcome message to send to {member['name']}:")
     print("─" * 50)
-    print(render_welcome(family["agent_name"], family["baby_name"]))
+    print(render_welcome(
+        agent_name=family["agent_name"],
+        baby_name=family["baby_name"],
+    ))
     print("─" * 50)
     print("\n📋  Next steps:")
     print("   1. Send the welcome message above on Telegram")

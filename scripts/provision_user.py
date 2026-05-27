@@ -29,7 +29,6 @@ from typing import Optional
 import asyncpg
 from dotenv import load_dotenv
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent.welcome import render_welcome
 
 load_dotenv()
@@ -407,7 +406,7 @@ def print_next_steps(family: dict, members: list[dict]) -> None:
     print(f"   5. Check back in 48h — see onboarding/checklist.md")
     print(f"\n💬  Welcome message to send:")
     print("─" * 50)
-    print(render_welcome(agent_name, baby_name))
+    print(render_welcome(agent_name=agent_name, baby_name=baby_name))
     print("─" * 50)
 
 

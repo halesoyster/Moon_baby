@@ -61,7 +61,7 @@ def test_subject_does_not_contain_baby_name():
     # like a name. The function takes only a date label; this is the
     # contract — if someone changes the signature, this test fails.
     subj = build_subject("Wed May 24")
-    assert "Goldie" not in subj
+    assert "Cleo" not in subj
     assert "baby_name" not in subj.lower()
 
 
@@ -240,7 +240,7 @@ async def test_send_uses_v1_renderer_when_render_data_provided():
         return httpx.Response(200, json={"id": "msg_1"})
 
     render_data = {
-        "baby_name": "Goldie",
+        "baby_name": "Cleo",
         "date": "Wed May 24",
         "age_weeks": 18,
         "feeds": {"count": 8, "total_nursing_duration": "2h 15m",
