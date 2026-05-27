@@ -60,13 +60,13 @@ def test_member_email_rejects_missing_domain_tld():
 # ---------------------------------------------------------------------------
 
 def test_family_defaults_to_telegram_channel():
-    f = Family(baby_name="Goldie", baby_dob="2026-01-15")
+    f = Family(baby_name="Cleo", baby_dob="2026-01-15")
     assert f.newsletter_channel == NewsletterChannel.TELEGRAM
 
 
 def test_family_accepts_email_channel():
     f = Family(
-        baby_name="Goldie", baby_dob="2026-01-15",
+        baby_name="Cleo", baby_dob="2026-01-15",
         newsletter_channel=NewsletterChannel.EMAIL,
     )
     assert f.newsletter_channel == NewsletterChannel.EMAIL
@@ -74,7 +74,7 @@ def test_family_accepts_email_channel():
 
 def test_family_accepts_both_channel():
     f = Family(
-        baby_name="Goldie", baby_dob="2026-01-15",
+        baby_name="Cleo", baby_dob="2026-01-15",
         newsletter_channel="both",
     )
     assert f.newsletter_channel == NewsletterChannel.BOTH
@@ -83,7 +83,7 @@ def test_family_accepts_both_channel():
 def test_family_rejects_unknown_channel():
     with pytest.raises(ValidationError):
         Family(
-            baby_name="Goldie", baby_dob="2026-01-15",
+            baby_name="Cleo", baby_dob="2026-01-15",
             newsletter_channel="carrier_pigeon",
         )
 
@@ -93,13 +93,13 @@ def test_family_rejects_unknown_channel():
 # ---------------------------------------------------------------------------
 
 def test_family_defaults_to_brief_daily_detail():
-    f = Family(baby_name="Goldie", baby_dob="2026-01-15")
+    f = Family(baby_name="Cleo", baby_dob="2026-01-15")
     assert f.daily_detail == DailyDetail.BRIEF
 
 
 def test_family_accepts_detailed():
     f = Family(
-        baby_name="Goldie", baby_dob="2026-01-15",
+        baby_name="Cleo", baby_dob="2026-01-15",
         daily_detail=DailyDetail.DETAILED,
     )
     assert f.daily_detail == DailyDetail.DETAILED
@@ -107,7 +107,7 @@ def test_family_accepts_detailed():
 
 def test_family_accepts_string_detailed():
     f = Family(
-        baby_name="Goldie", baby_dob="2026-01-15",
+        baby_name="Cleo", baby_dob="2026-01-15",
         daily_detail="detailed",
     )
     assert f.daily_detail == DailyDetail.DETAILED
@@ -116,6 +116,6 @@ def test_family_accepts_string_detailed():
 def test_family_rejects_unknown_daily_detail():
     with pytest.raises(ValidationError):
         Family(
-            baby_name="Goldie", baby_dob="2026-01-15",
+            baby_name="Cleo", baby_dob="2026-01-15",
             daily_detail="verbose",
         )

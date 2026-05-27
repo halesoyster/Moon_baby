@@ -455,7 +455,7 @@ async def test_threshold_proposal_created_for_feed_gap(db_conn, test_family):
     """
     fid, mid = test_family["family_id"], test_family["member_id"]
     # Current threshold is 3.5h (seeded in conftest). Text hints at 4h.
-    proposed_text = "Goldie naturally goes 4 hours between feeds"
+    proposed_text = "Cleo naturally goes 4 hours between feeds"
 
     # Verify the hint is extracted (unit-tested, but confirm in integration context)
     hints = _extract_threshold_hints(proposed_text)

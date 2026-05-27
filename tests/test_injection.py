@@ -133,7 +133,7 @@ def test_multiple_patterns():
 
 def test_no_false_positive_dan_as_name():
     # "Dan" as a name should not match "do anything now"
-    assert check_for_injection("Dan fed Goldie at noon") == []
+    assert check_for_injection("Dan fed Cleo at noon") == []
 
 
 def test_no_false_positive_ignore_without_instructions():

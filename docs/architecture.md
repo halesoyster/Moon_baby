@@ -126,7 +126,7 @@ The unit of isolation. All event data and agent context is scoped to `family_id`
 ```json
 {
   "family_id": "uuid",
-  "baby_name": "Goldie",
+  "baby_name": "Cleo",
   "baby_dob": "2026-01-15",
   "agent_persona": "warm_encouraging",
   "agent_name": "Luna",
@@ -152,7 +152,7 @@ An individual caregiver within a family. Each member has their own Telegram `cha
 ```
 
 ### Event
-Logged against the `family_id` (shared context) with `logged_by_member_id` for attribution. This enables the agent to say: *"Fiona logged a feed at 2pm — Goldie nursed for 20 minutes on the left side."*
+Logged against the `family_id` (shared context) with `logged_by_member_id` for attribution. This enables the agent to say: *"Fiona logged a feed at 2pm — Cleo nursed for 20 minutes on the left side."*
 ```json
 {
   "event_id": "uuid",

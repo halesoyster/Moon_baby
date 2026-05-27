@@ -6,30 +6,30 @@ from agent.welcome import WELCOME_MESSAGE_TEMPLATE, render_welcome
 
 
 def test_render_welcome_substitutes_agent_name():
-    result = render_welcome(agent_name="Luna", baby_name="Goldie")
+    result = render_welcome(agent_name="Luna", baby_name="Cleo")
     assert "Luna" in result
 
 
 def test_render_welcome_substitutes_baby_name():
-    result = render_welcome(agent_name="Luna", baby_name="Goldie")
-    assert "Goldie" in result
+    result = render_welcome(agent_name="Luna", baby_name="Cleo")
+    assert "Cleo" in result
 
 
 def test_render_welcome_no_unformatted_placeholders():
-    result = render_welcome(agent_name="Luna", baby_name="Goldie")
+    result = render_welcome(agent_name="Luna", baby_name="Cleo")
     assert "{agent_name}" not in result
     assert "{baby_name}" not in result
 
 
 def test_render_welcome_is_nonempty():
-    assert render_welcome(agent_name="Luna", baby_name="Goldie").strip()
+    assert render_welcome(agent_name="Luna", baby_name="Cleo").strip()
 
 
 def test_render_welcome_different_names():
     a = render_welcome(agent_name="Stella", baby_name="Max")
-    b = render_welcome(agent_name="Luna", baby_name="Goldie")
+    b = render_welcome(agent_name="Luna", baby_name="Cleo")
     assert "Stella" in a and "Max" in a
-    assert "Luna" in b and "Goldie" in b
+    assert "Luna" in b and "Cleo" in b
     assert a != b
 
 

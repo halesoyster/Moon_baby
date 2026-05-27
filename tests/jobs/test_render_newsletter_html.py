@@ -34,7 +34,7 @@ from jobs.email_delivery import (
 def _full_data(**overrides) -> dict:
     """A representative day for an 18-week-old baby. Override any field."""
     base = {
-        "baby_name": "Goldie",
+        "baby_name": "Cleo",
         "date": "Wed May 24",
         "age_weeks": 18,
         "feeds": {
@@ -310,7 +310,7 @@ def test_preheader_does_not_contain_baby_name():
     )
     assert match, "pre-header span not found"
     preheader_text = match.group(1)
-    assert "Goldie" not in preheader_text
+    assert "Cleo" not in preheader_text
 
 
 def test_h1_section_does_not_contain_baby_name():
@@ -319,7 +319,7 @@ def test_h1_section_does_not_contain_baby_name():
     html = render_newsletter_html(_full_data(), "Wed May 24")
     h1_match = re.search(r"<h1[^>]*>(.+?)</h1>", html)
     assert h1_match
-    assert "Goldie" not in h1_match.group(1)
+    assert "Cleo" not in h1_match.group(1)
 
 
 # ---------------------------------------------------------------------------
