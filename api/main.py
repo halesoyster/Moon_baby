@@ -44,8 +44,10 @@ from api.db import (
     lookup_invitation,
     record_invitation_claim_failure,
     resolve_family,
+    save_event,
     save_message,
 )
+from api.event_extractor import extract_event
 from api.injection import check_for_injection
 from api.middleware import set_rls_context
 from data.models import Family, Member
@@ -779,6 +781,38 @@ async def telegram_webhook(request: Request) -> dict:
                     reply = await run_agent(system_prompt, history, text)
                     await save_message(family_id, member_id, "user", text, conn)
                     await save_message(family_id, member_id, "assistant", reply, conn)
+
+                    # Second-pass structured extraction (Haiku). The agent
+                    # never touches the DB; this is where free-form text
+                    # becomes a row in `events`. Failures are non-fatal —
+                    # extract_event() never raises and returns None when
+                    # no event is present, the call fails, or validation
+                    # rejects the payload.
+                    try:
+                        extracted = await extract_event(
+                            user_message=text,
+                            agent_reply=reply,
+                            baby_name=family.baby_name,
+                        )
+                        if extracted is not None:
+                            await save_event(
+                                family_id=family_id,
+                                logged_by_member_id=member_id,
+                                event_type=extracted.event_type,
+                                event_timestamp=extracted.event_timestamp,
+                                parsed_data=extracted.parsed_data,
+                                raw_transcript=text,
+                                conn=conn,
+                            )
+                            log.info(
+                                "event logged: family=%s type=%s",
+                                family_id, extracted.event_type,
+                            )
+                    except Exception:
+                        log.exception(
+                            "event extraction/save failed for family=%s — "
+                            "caregiver reply unaffected", family_id,
+                        )
 
     except ValueError as e:
         log.warning("Webhook resolve error: %s", e)

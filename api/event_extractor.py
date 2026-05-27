@@ -1,0 +1,331 @@
+"""
+moon_baby — Event extractor
+
+Second-pass structured extraction. Runs after the conversational agent (Sonnet)
+replies. Takes the caregiver's original message + the agent's reply, asks a
+Haiku call to produce a strict JSON payload describing the logged event, then
+validates that payload against the relevant Pydantic model in data.models.
+
+Architectural notes:
+  - The agent (api.agent) is untouched. The system prompt is untouched.
+  - The agent still returns plain text. This module is the parsing step the
+    architecture has always called for but never had.
+  - Failures here are non-fatal: log a warning and return None. The caregiver
+    never sees an extraction error — only the structured row goes missing.
+  - Haiku is the right model for this task (per memory note
+    `prefer_lightweight_models`). Sonnet stays on the conversational path.
+  - We do NOT extract 'supplement' events here. There is no Pydantic model
+    for that shape (see data.models.ParsedEventData), and CLAUDE.md rule:
+    no events written without a valid Pydantic parse. Supplements continue
+    to be logged via the vitamin_d/vitamin_k detector flow.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+import anthropic
+from dotenv import load_dotenv
+from pydantic import ValidationError
+
+from data.models import DiaperData, FeedData, SleepData
+
+load_dotenv()
+
+log = logging.getLogger("moon_baby.api.event_extractor")
+
+_MODEL = "claude-haiku-4-5-20251001"
+_MAX_TOKENS = 400
+
+# Lazily constructed so unit tests can import this module without CLAUDE_API_KEY.
+_client: anthropic.Anthropic | None = None
+
+
+def _get_client() -> anthropic.Anthropic:
+    global _client
+    if _client is None:
+        _client = anthropic.Anthropic(api_key=os.environ["CLAUDE_API_KEY"])
+    return _client
+
+
+# ---------------------------------------------------------------------------
+# Pre-filter — skip Haiku entirely when the turn is clearly not an event log
+# ---------------------------------------------------------------------------
+
+_EVENT_KEYWORDS = (
+    # feeds
+    "feed", "fed", "nurs", "bottle", "oz", "ounce", "breast", "latch",
+    "formula", "ate", "eating", "ml ", " ml",
+    # sleep
+    "sleep", "slept", "asleep", "nap", "down for", "woke", "woken",
+    "awake", "drowsy", "settled",
+    # diapers
+    "diaper", "nappy", "nappies", "wet", "dirty", "poop", "poo ",
+    "poop'", "pee", "soiled", "blowout",
+)
+
+
+def _likely_event(user_message: str, agent_reply: str) -> bool:
+    """
+    Cheap pre-filter to decide whether to invoke Haiku. Returns False for
+    obvious non-events (commands, single-word replies, conversational turns
+    that contain no event-shaped vocabulary).
+
+    Conservative: when in doubt, return True and let Haiku decide via the
+    explicit `{"event_type": null}` escape hatch in the extraction prompt.
+    """
+    msg = (user_message or "").strip()
+    if not msg or msg.startswith("/"):
+        return False
+    if len(msg) < 4:
+        return False
+
+    combined = f"{msg}\n{agent_reply or ''}".lower()
+    return any(kw in combined for kw in _EVENT_KEYWORDS)
+
+
+# ---------------------------------------------------------------------------
+# Extraction prompt
+# ---------------------------------------------------------------------------
+
+_EXTRACTION_PROMPT_TEMPLATE = """You extract structured baby-event data from a caregiver's message.
+
+Return JSON ONLY. No prose, no markdown fences. If the message does not clearly
+describe a single logged feed, sleep, or diaper event, return exactly:
+{{"event_type": null}}
+
+Otherwise return one of these shapes:
+
+FEED:
+{{
+  "event_type": "feed",
+  "event_timestamp": "<ISO 8601 UTC>",
+  "parsed_data": {{
+    "method": "breast" | "bottle" | "solid",
+    "side": "left" | "right" | "both" | null,
+    "duration_minutes": <int or null>,
+    "volume_oz": <number or null>,
+    "notes": "<short string or null>"
+  }}
+}}
+
+SLEEP:
+{{
+  "event_type": "sleep",
+  "event_timestamp": "<ISO 8601 UTC>",
+  "parsed_data": {{
+    "start_time": "<ISO 8601 UTC or null>",
+    "end_time": "<ISO 8601 UTC or null>",
+    "duration_minutes": <int or null>,
+    "notes": "<short string or null>"
+  }}
+}}
+
+DIAPER:
+{{
+  "event_type": "diaper",
+  "event_timestamp": "<ISO 8601 UTC>",
+  "parsed_data": {{
+    "diaper_type": "wet" | "dirty" | "both",
+    "notes": "<short string or null>"
+  }}
+}}
+
+Rules:
+- event_timestamp is when the event happened, not when it was logged.
+- "just now", "she's nursing now", present-tense → use current time.
+- "an hour ago", "at 8pm", "this morning" → resolve relative to current time.
+- If the caregiver only asked a question or made a comment with no event,
+  return {{"event_type": null}}. Examples: "what was the last feed?",
+  "she seems fussy", "thanks", "good morning".
+- If the message asks a clarifying question back (e.g., "left or right?"),
+  return {{"event_type": null}} — wait for the next turn.
+- Do NOT extract supplement / vitamin events; return {{"event_type": null}}
+  for those (they are logged through a separate flow).
+
+Current time (UTC): {now_iso}
+Baby name: {baby_name}
+
+Caregiver message:
+\"\"\"{user_message}\"\"\"
+
+Agent reply (for context only — do not echo):
+\"\"\"{agent_reply}\"\"\"
+"""
+
+
+# ---------------------------------------------------------------------------
+# Result type
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ExtractedEvent:
+    """Validated event ready to write to the events table."""
+    event_type: str               # 'feed' | 'sleep' | 'diaper'
+    event_timestamp: datetime     # UTC
+    parsed_data: dict             # JSON-serialisable, matches the relevant Pydantic shape
+
+
+_MODEL_BY_TYPE = {
+    "feed":   FeedData,
+    "sleep":  SleepData,
+    "diaper": DiaperData,
+}
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _strip_code_fence(s: str) -> str:
+    """Haiku occasionally wraps JSON in ```json … ``` despite the instruction."""
+    s = s.strip()
+    if s.startswith("```"):
+        # Drop first line (``` or ```json) and the trailing fence
+        lines = s.splitlines()
+        if lines:
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        s = "\n".join(lines).strip()
+    return s
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    """Parse an ISO 8601 string into an aware UTC datetime. None on failure."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    s = value.strip()
+    # Accept trailing Z
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _validate_payload(payload: dict, now: datetime) -> ExtractedEvent | None:
+    """
+    Validate the raw JSON dict from Haiku. Returns ExtractedEvent or None.
+    Logs a warning on any validation failure so the run is observable.
+    """
+    if not isinstance(payload, dict):
+        log.warning("extractor: payload is not a dict (%r)", type(payload).__name__)
+        return None
+
+    event_type = payload.get("event_type")
+    if event_type is None:
+        return None  # explicit "no event" signal — silent
+
+    if event_type not in _MODEL_BY_TYPE:
+        log.warning("extractor: unsupported event_type %r — skipping", event_type)
+        return None
+
+    parsed_raw = payload.get("parsed_data")
+    if not isinstance(parsed_raw, dict):
+        log.warning("extractor: parsed_data missing or not a dict for %s", event_type)
+        return None
+
+    model_cls = _MODEL_BY_TYPE[event_type]
+    try:
+        validated = model_cls.model_validate(parsed_raw)
+    except ValidationError as e:
+        log.warning(
+            "extractor: pydantic validation failed for %s: %s", event_type, e
+        )
+        return None
+
+    ts = _parse_iso(payload.get("event_timestamp")) or now
+
+    # Re-dump through the validated model so the stored JSON is canonical
+    # (drops unknown keys, normalises enums to their string values).
+    parsed_data = json.loads(validated.model_dump_json())
+
+    return ExtractedEvent(
+        event_type=event_type,
+        event_timestamp=ts,
+        parsed_data=parsed_data,
+    )
+
+
+async def _call_haiku(prompt: str) -> str | None:
+    """Call Haiku synchronously off the event loop. Returns text or None on error."""
+    try:
+        response = await asyncio.to_thread(
+            _get_client().messages.create,
+            model=_MODEL,
+            max_tokens=_MAX_TOKENS,
+            messages=[{"role": "user", "content": prompt}],
+        )
+    except Exception as e:
+        log.warning("extractor: Haiku call failed: %s", e)
+        return None
+
+    try:
+        return response.content[0].text
+    except (AttributeError, IndexError, TypeError):
+        log.warning("extractor: unexpected Haiku response shape: %r", response)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
+
+async def extract_event(
+    user_message: str,
+    agent_reply: str,
+    baby_name: str,
+    now: datetime | None = None,
+) -> ExtractedEvent | None:
+    """
+    Run the extraction pipeline. Returns an ExtractedEvent on success,
+    None on any non-recoverable condition (no event, parse failure, API
+    error). Never raises.
+
+    Caller is responsible for the DB write (see api.db.save_event).
+    """
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    if not _likely_event(user_message, agent_reply):
+        return None
+
+    prompt = _EXTRACTION_PROMPT_TEMPLATE.format(
+        now_iso=now.isoformat(),
+        baby_name=baby_name,
+        user_message=user_message.replace('"""', "'''"),
+        agent_reply=(agent_reply or "").replace('"""', "'''"),
+    )
+
+    raw = await _call_haiku(prompt)
+    if not raw:
+        return None
+
+    text = _strip_code_fence(raw)
+    # Some models prepend a sentence; grab the first {...} block defensively.
+    if not text.startswith("{"):
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if not m:
+            log.warning("extractor: no JSON object found in Haiku output: %r", text[:200])
+            return None
+        text = m.group(0)
+
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as e:
+        log.warning("extractor: JSON decode failed: %s — text=%r", e, text[:200])
+        return None
+
+    return _validate_payload(payload, now)
