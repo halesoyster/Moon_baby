@@ -20,6 +20,15 @@ That's a logged feed event. No tapping required.
 
 ---
 
+## See It In Action
+
+<!-- Drop a screenshot or screen recording here -->
+<!-- Suggested: place file at docs/assets/screenshot.png and update the path below -->
+
+![moon_baby conversation preview](docs/assets/screenshot.png)
+
+---
+
 ## Core Features
 
 - **Voice memo → structured log** — Wispr transcribes speech in near-real-time; the agent parses feeding type, duration, side, time, and any notes
@@ -32,12 +41,39 @@ That's a logged feed event. No tapping required.
 
 ---
 
+## Adaptive Memory
+
+Most baby apps treat every log as an isolated event. moon_baby builds a longitudinal picture of your baby over time.
+
+A two-layer system runs continuously in the background:
+
+- **Built-in detectors** watch for patterns grounded in AAP guidelines and tuned to your baby's age — feed gaps, awake windows, sleep regressions. They fire proactively; you don't have to ask.
+- **Learned patterns** emerge from the agent observing your specific event log. If your baby naturally feeds every 3.5 hours overnight, that becomes the baseline — not a population average. When the agent notices a pattern, it proposes a memory update via Telegram. Nothing is written without a parent tap.
+
+The result: an agent that gets more useful every week, calibrated to your family's actual rhythms rather than generic defaults.
+
+---
+
+## Security
+
+moon_baby handles infant health data for families who are sleep-deprived and trusting. Security is not a Beta concern — it's baked in from the start.
+
+**Row-Level Security at the database layer.** Every query is automatically scoped to a `family_id` enforced by Postgres RLS policies. A bug in the application layer cannot expose one family's data to another. Cross-family isolation is verified in the test suite with a real two-family fixture on every CI run.
+
+**No free text in the system prompt.** User customization flows through a validated schema — tone, agent name, alert thresholds, preferred sources. Users fill out a form; they never write prompt logic. This closes the prompt injection surface before it opens.
+
+**Memory writes require explicit confirmation.** Every change to a family's persistent memory passes through a `pending_memories` queue, a Telegram confirmation button, and an append-only audit log. The agent proposes; the parent decides.
+
+**Service keys stay server-side.** The Supabase service key is never exposed to any client, log, or external call. The agent returns text; the API layer writes data.
+
+---
+
 ## Current Tech Stack
 
 | Layer | Tool |
 |---|---|
 | Voice capture | Wispr (phone) → Telegram voice note |
-| Voice transcription | OpenAI Whisper API (`whisper-1`); local whisper-cli fallback |
+| Voice transcription | OpenAI Whisper API (`whisper-1`) |
 | Messaging interface | Telegram bot |
 | AI agent | Claude `claude-sonnet-4-6` (Anthropic) |
 | Agent orchestration | FastAPI + asyncpg (custom) |
@@ -46,111 +82,17 @@ That's a logged feed event. No tapping required.
 
 ---
 
-## Project Status
-
-**Proof of Concept** — active with 2 users (founders)
-
-See [`docs/roadmap.md`](docs/roadmap.md) for the full stage breakdown.
-
----
-
-## Repo Structure
-
-```
-moon_baby/
-├── README.md
-├── api/                       # FastAPI app — webhook, agent loop, state machines
-├── agent/                     # System prompt, summary/observation prompts, welcome
-├── detectors/                 # Scheduled pattern detectors (feed_gap, awake_window, …)
-├── jobs/                      # Scheduled jobs (daily summary, observe_patterns)
-├── data/                      # Pydantic models + schema.sql (migrations in data/migrations/)
-├── scripts/                   # Provisioning and ops scripts (provision_user, add_member)
-├── tests/                     # Unit + integration test suite
-├── docs/                      # Architecture, sprint briefs, ADRs, security model
-└── onboarding/                # Onboarding checklist + switchover tracker
-```
-
----
-
-## Getting Started (Local Setup)
-
-> Full onboarding guide coming during Alpha. For now, contact the team directly.
-
-**Prerequisites:**
-- Telegram account
-- Wispr (voice transcription app)
-- Anthropic API key
-- Google account (for calendar/email integrations)
-
-### Python environment
-
-All Python commands below assume you're in the repo root (`cd` there first):
-
-```bash
-cd /path/to/moon_baby
-```
-
-One-time setup of a project-local virtualenv:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-```
-
-`.venv/` is gitignored. Re-activate it any time you open a new terminal:
-
-```bash
-source .venv/bin/activate
-```
-
-### Local secrets — Keychain workflow
-
-Local dev secrets live in macOS Keychain rather than a plaintext `.env`
-file on disk. The pattern: one-time migration into Keychain, then source
-a helper script in each new shell to populate `os.environ` / `$ENV`.
-
-```bash
-# One-time: seed Keychain from your existing .env (idempotent — re-run anytime)
-./scripts/setup_keychain.sh                  # uses ./.env by default
-
-# Each new shell session, before running pytest / uvicorn / etc.:
-source scripts/load_env.sh
-```
-
-Once Keychain is seeded, you can `rm .env` — `scripts/load_env.sh` reads
-the variable list from `.env.example` and exports each value from Keychain.
-
-To add a new var later: append `NEW_VAR=` to `.env.example`, then
-`security add-generic-password -a moon_baby -s NEW_VAR -w "<value>" -U`.
-
-Production (Render) is unaffected — env vars are injected by the platform,
-and these scripts are macOS-only.
-
-### Running the tests
-
-From the repo root, with the venv activated and Keychain loaded:
-
-```bash
-source scripts/load_env.sh      # if you haven't already this shell
-pytest                          # run everything
-pytest tests/test_rls.py -v     # one file, verbose
-```
-
-Tests that hit Supabase (e.g. `tests/test_rls.py`) read `SUPABASE_DB_URL`
-from the environment — same path as the FastAPI app.
-
----
-
 ## Roadmap
 
-| Stage | Users | Status |
+| Stage | Families | Status |
 |---|---|---|
 | Proof of Concept | 2 | ✅ Active |
-| Friends & Family Alpha | 5–15 | 🔜 Next |
-| Private Beta | 25–75 | Planned |
-| Public Beta | 100–500 | Planned |
+| Friends & Family Alpha | 3–5 | 🔜 Next |
+| Private Beta | 10–20 | Planned |
+| Public Beta | 20–50 | Planned |
 | GA / Paid | Open | Planned |
+
+See [`docs/roadmap.md`](docs/roadmap.md) for the full stage breakdown.
 
 ---
 

@@ -61,6 +61,7 @@ node_modules/
 # Personal to each developer; never commit.
 .brief/
 brief/
+.daily-brief.yaml
 
 # Local-only documentation — technical references + product-summary HTML
 # that live alongside the repo but never reach GitHub. See
