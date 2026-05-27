@@ -53,6 +53,13 @@ logging.basicConfig(level=logging.INFO)
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
 
+# Deduplication for Telegram webhook retries. Telegram retries if it doesn't
+# receive a 200 within ~60s; each retry carries the same update_id. Bounded
+# to avoid unbounded growth; cleared (not pruned) when full — safe because
+# retries arrive within seconds, not across server restarts.
+_SEEN_UPDATE_IDS: set[int] = set()
+_SEEN_IDS_MAX = 500
+
 WHISPER_CLI = os.environ.get("WHISPER_CLI", "/opt/homebrew/bin/whisper-cli")
 WHISPER_MODEL = os.environ.get(
     "WHISPER_MODEL", "/usr/local/share/whisper-cpp/ggml-base.en.bin"
@@ -562,6 +569,15 @@ def _row_to_member(row: dict) -> Member:
 @app.post("/webhook")
 async def telegram_webhook(request: Request) -> dict:
     body: dict[str, Any] = await request.json()
+
+    update_id = body.get("update_id")
+    if update_id is not None:
+        if update_id in _SEEN_UPDATE_IDS:
+            log.warning("Duplicate update_id %d — webhook retry dropped", update_id)
+            return {"ok": True}
+        _SEEN_UPDATE_IDS.add(update_id)
+        if len(_SEEN_UPDATE_IDS) > _SEEN_IDS_MAX:
+            _SEEN_UPDATE_IDS.clear()
 
     # Inline button taps come through here (Telegram sends them to /webhook
     # unless a separate /callback URL is configured)
