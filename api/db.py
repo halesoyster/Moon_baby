@@ -7,12 +7,18 @@ connection pool (for raw SQL with RLS session variables).
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import uuid
 from typing import AsyncGenerator
+from zoneinfo import ZoneInfo
 
 import asyncpg
 from dotenv import load_dotenv
 from supabase import Client, create_client
+
+log = logging.getLogger("moon_baby.api.db")
 
 load_dotenv()
 
@@ -90,6 +96,104 @@ async def load_conversation_history(
     )
     # Rows come back newest-first; reverse to chronological order.
     return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+
+
+def _format_event_detail(event_type: str, parsed: dict) -> str:
+    if event_type == "feed":
+        parts: list[str] = []
+        method = parsed.get("method")
+        if method:
+            parts.append(str(method))
+        side = parsed.get("side")
+        if side:
+            parts.append(f"{side} side")
+        duration = parsed.get("duration_minutes")
+        if duration:
+            parts.append(f"{duration} min")
+        volume = parsed.get("volume_oz")
+        if volume:
+            parts.append(f"{volume} oz")
+        notes = parsed.get("notes")
+        if notes:
+            parts.append(str(notes))
+        return ", ".join(parts)
+    if event_type == "sleep":
+        parts = []
+        duration = parsed.get("duration_minutes")
+        if duration:
+            parts.append(f"{duration} min")
+        elif parsed.get("start_time") and not parsed.get("end_time"):
+            parts.append("started, not yet ended")
+        elif parsed.get("end_time") and not parsed.get("start_time"):
+            parts.append("woke up")
+        notes = parsed.get("notes")
+        if notes:
+            parts.append(str(notes))
+        return ", ".join(parts)
+    if event_type == "diaper":
+        parts = []
+        dtype = parsed.get("diaper_type")
+        if dtype:
+            parts.append(str(dtype))
+        notes = parsed.get("notes")
+        if notes:
+            parts.append(str(notes))
+        return ", ".join(parts)
+    return ""
+
+
+async def load_recent_events_summary(
+    family_id: str,
+    conn: asyncpg.Connection,
+    hours: int = 24,
+    tz_name: str | None = None,
+) -> str:
+    """
+    Return a newest-first chronological summary of the family's events in the last
+    `hours`. Caller MUST have set_rls_context() to family_id first. Empty string
+    when no events. Times are rendered in `tz_name` if provided, else UTC.
+
+    Output is the body of agent/system_prompt.py's `## Recent Activity` block.
+    """
+    rows = await conn.fetch(
+        """
+        SELECT event_timestamp, event_type, parsed_data
+          FROM events
+         WHERE family_id = $1
+           AND event_timestamp > now() - make_interval(hours => $2)
+         ORDER BY event_timestamp DESC
+        """,
+        uuid.UUID(family_id),
+        hours,
+    )
+    if not rows:
+        return ""
+
+    try:
+        tz = ZoneInfo(tz_name) if tz_name else ZoneInfo("UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+
+    lines: list[str] = []
+    for r in rows:
+        dt = r["event_timestamp"]
+        if dt.tzinfo is None:
+            from datetime import timezone as _tz
+            dt = dt.replace(tzinfo=_tz.utc)
+        dt_local = dt.astimezone(tz).strftime("%a %b %d, %-I:%M %p")
+
+        parsed = r["parsed_data"] or {}
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except ValueError:
+                parsed = {}
+
+        detail = _format_event_detail(r["event_type"], parsed)
+        suffix = f" ({detail})" if detail else ""
+        lines.append(f"- {dt_local} — {r['event_type']}{suffix}")
+
+    return "\n".join(lines)
 
 
 async def save_message(
