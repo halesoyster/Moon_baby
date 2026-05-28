@@ -42,7 +42,7 @@ load_dotenv()
 log = logging.getLogger("moon_baby.api.event_extractor")
 
 _MODEL = "claude-haiku-4-5-20251001"
-_MAX_TOKENS = 400
+_MAX_TOKENS = 800
 
 # Lazily constructed so unit tests can import this module without CLAUDE_API_KEY.
 _client: anthropic.Anthropic | None = None

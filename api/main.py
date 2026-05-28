@@ -41,6 +41,7 @@ from api.db import (
     is_chat_id_provisioned,
     load_conversation_history,
     load_family_memory,
+    load_recent_events_summary,
     lookup_invitation,
     record_invitation_claim_failure,
     resolve_family,
@@ -743,6 +744,11 @@ async def telegram_webhook(request: Request) -> dict:
                     family_memory_content = await load_family_memory(family_id, conn)
                     history = await load_conversation_history(member_id, conn)
                     reminder_rows = await _load_active_reminders(family_id, conn)
+                    recent_events_summary = await load_recent_events_summary(
+                        family_id,
+                        conn,
+                        tz_name=family_row.get("timezone") if family_row else None,
+                    )
 
                     family = _row_to_family(family_row)
                     member = _row_to_member(member_row)
@@ -775,6 +781,7 @@ async def telegram_webhook(request: Request) -> dict:
                         family=family,
                         member=member,
                         family_memory_content=family_memory_content,
+                        recent_events_summary=recent_events_summary or None,
                         active_reminders=reminders if reminders else None,
                     )
 
