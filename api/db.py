@@ -111,6 +111,41 @@ async def save_message(
     )
 
 
+async def save_event(
+    family_id: str,
+    logged_by_member_id: str,
+    event_type: str,
+    event_timestamp,
+    parsed_data: dict,
+    raw_transcript: str | None,
+    conn: asyncpg.Connection,
+) -> str:
+    """
+    Insert a row into events. Caller MUST have set_rls_context() to family_id
+    first. parsed_data is serialised to JSON; the schema enforces NOT NULL on
+    the JSONB column. Returns the new event_id (str).
+    """
+    import json as _json
+    import uuid as _uuid
+
+    event_id = await conn.fetchval(
+        """
+        INSERT INTO events
+            (family_id, logged_by_member_id, event_type,
+             event_timestamp, raw_transcript, parsed_data)
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+        RETURNING event_id::text
+        """,
+        _uuid.UUID(family_id),
+        _uuid.UUID(logged_by_member_id),
+        event_type,
+        event_timestamp,
+        raw_transcript,
+        _json.dumps(parsed_data),
+    )
+    return event_id
+
+
 # ---------------------------------------------------------------------------
 # Invitation flow (Sprint 3)
 # ---------------------------------------------------------------------------
