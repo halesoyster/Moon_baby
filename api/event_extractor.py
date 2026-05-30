@@ -26,7 +26,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -42,7 +41,11 @@ load_dotenv()
 log = logging.getLogger("moon_baby.api.event_extractor")
 
 _MODEL = "claude-haiku-4-5-20251001"
-_MAX_TOKENS = 800
+# A single voice memo can describe a dozen-plus events (full-day catch-ups,
+# rough-night logs). max_tokens is a ceiling, not a fixed cost — Haiku only
+# emits what it needs — so size it for the worst case to avoid truncating the
+# JSON array mid-object (which drops every event in that message).
+_MAX_TOKENS = 2000
 
 # Lazily constructed so unit tests can import this module without CLAUDE_API_KEY.
 _client: anthropic.Anthropic | None = None
@@ -91,17 +94,27 @@ def _likely_event(user_message: str, agent_reply: str) -> bool:
     return any(kw in combined for kw in _EVENT_KEYWORDS)
 
 
+# Public alias — callers outside this module (e.g. the webhook's
+# verify-then-confirm path) use this to decide whether a turn that produced
+# zero saved events probably *should* have logged something.
+def looks_like_event(user_message: str, agent_reply: str) -> bool:
+    return _likely_event(user_message, agent_reply)
+
+
 # ---------------------------------------------------------------------------
 # Extraction prompt
 # ---------------------------------------------------------------------------
 
 _EXTRACTION_PROMPT_TEMPLATE = """You extract structured baby-event data from a caregiver's message.
 
-Return JSON ONLY. No prose, no markdown fences. If the message does not clearly
-describe a single logged feed, sleep, or diaper event, return exactly:
-{{"event_type": null}}
+Return a JSON ARRAY ONLY. No prose, no markdown fences. The array holds one
+object per logged event — a single message often contains MULTIPLE events
+(e.g. a feed and a nap, or several feeds across a day), so return one element
+for each. If the message describes no loggable feed, sleep, or diaper event,
+return an empty array:
+[]
 
-Otherwise return one of these shapes:
+Each element of the array is one of these shapes:
 
 FEED:
 {{
@@ -139,16 +152,23 @@ DIAPER:
 }}
 
 Rules:
+- Return one array element per distinct event. Never merge two feeds, or a
+  feed and a sleep, into a single element.
 - event_timestamp is when the event happened, not when it was logged.
 - "just now", "she's nursing now", present-tense → use current time.
 - "an hour ago", "at 8pm", "this morning" → resolve relative to current time.
 - If the caregiver only asked a question or made a comment with no event,
-  return {{"event_type": null}}. Examples: "what was the last feed?",
-  "she seems fussy", "thanks", "good morning".
-- If the message asks a clarifying question back (e.g., "left or right?"),
-  return {{"event_type": null}} — wait for the next turn.
-- Do NOT extract supplement / vitamin events; return {{"event_type": null}}
-  for those (they are logged through a separate flow).
+  return []. Examples: "what was the last feed?", "she seems fussy",
+  "thanks", "good morning".
+- If the message is only a clarifying question back (e.g., "left or right?"),
+  return [] — wait for the next turn.
+- Do NOT extract supplement / vitamin events; omit them from the array
+  (they are logged through a separate flow).
+
+Examples:
+- "she nursed left 15 min at 2pm" → one feed element
+- "fed at 7:50 both sides, then down for bed at 9:15" → a feed element AND a sleep element
+- "thanks Luna" → []
 
 Current time (UTC): {now_iso}
 Baby name: {baby_name}
@@ -283,24 +303,71 @@ async def _call_haiku(prompt: str) -> str | None:
 # Public entry point
 # ---------------------------------------------------------------------------
 
-async def extract_event(
+def _first_json_start(text: str) -> int | None:
+    """Index of the first '[' or '{' in text, or None if neither is present."""
+    candidates = [i for i in (text.find("["), text.find("{")) if i != -1]
+    return min(candidates) if candidates else None
+
+
+def _coerce_payloads(text: str) -> list[dict]:
+    """
+    Turn raw (fence-stripped) Haiku text into a list of payload dicts.
+
+    Handles every shape we've seen in production:
+      - a JSON array of objects        -> [obj, obj, ...]   (the expected shape)
+      - a single bare object           -> [obj]             (older / single-event)
+      - the {"event_type": null} hatch  -> [obj]  (filtered later by validation)
+      - leading or trailing prose around the JSON (Haiku 4.5 appends commentary
+        after the closing bracket surprisingly often) -> decoded via raw_decode
+
+    Returns [] when nothing parseable is found. Never raises.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+
+    obj = None
+    # Fast path: the whole payload is valid JSON.
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        # Slow path: locate the first JSON value and decode just that, ignoring
+        # any prose Haiku appended after it. This is the fix for the silent
+        # data-loss bug — a multi-event array followed by an explanation used to
+        # raise "Extra data" and drop every event in the message.
+        start = _first_json_start(text)
+        if start is not None:
+            try:
+                obj, _end = json.JSONDecoder().raw_decode(text[start:])
+            except json.JSONDecodeError:
+                obj = None
+
+    if isinstance(obj, list):
+        return [x for x in obj if isinstance(x, dict)]
+    if isinstance(obj, dict):
+        return [obj]
+    return []
+
+
+async def extract_events(
     user_message: str,
     agent_reply: str,
     baby_name: str,
     now: datetime | None = None,
-) -> ExtractedEvent | None:
+) -> list[ExtractedEvent]:
     """
-    Run the extraction pipeline. Returns an ExtractedEvent on success,
-    None on any non-recoverable condition (no event, parse failure, API
-    error). Never raises.
+    Run the extraction pipeline. Returns a list of validated ExtractedEvents —
+    one per distinct event in the message (a voice memo frequently contains
+    several). Returns [] on any non-recoverable condition (no event, parse
+    failure, API error). Never raises.
 
-    Caller is responsible for the DB write (see api.db.save_event).
+    Caller is responsible for the DB writes (see api.db.save_event).
     """
     if now is None:
         now = datetime.now(timezone.utc)
 
     if not _likely_event(user_message, agent_reply):
-        return None
+        return []
 
     prompt = _EXTRACTION_PROMPT_TEMPLATE.format(
         now_iso=now.isoformat(),
@@ -311,21 +378,39 @@ async def extract_event(
 
     raw = await _call_haiku(prompt)
     if not raw:
-        return None
+        return []
 
     text = _strip_code_fence(raw)
-    # Some models prepend a sentence; grab the first {...} block defensively.
-    if not text.startswith("{"):
-        m = re.search(r"\{.*\}", text, re.DOTALL)
-        if not m:
-            log.warning("extractor: no JSON object found in Haiku output: %r", text[:200])
-            return None
-        text = m.group(0)
+    payloads = _coerce_payloads(text)
+    if not payloads:
+        # An empty array is the normal "no event" signal — sometimes followed by
+        # the model's own commentary. Stay quiet for that. Warn only when we
+        # genuinely couldn't parse anything, which usually means a truncated
+        # array (real data loss) or garbage.
+        if not text.lstrip().startswith("[]"):
+            log.warning("extractor: no parseable JSON in Haiku output: %r", text[:200])
+        return []
 
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as e:
-        log.warning("extractor: JSON decode failed: %s — text=%r", e, text[:200])
-        return None
+    events = [ev for ev in (_validate_payload(p, now) for p in payloads) if ev is not None]
+    if len(events) != len(payloads):
+        log.info(
+            "extractor: validated %d of %d candidate events", len(events), len(payloads)
+        )
+    return events
 
-    return _validate_payload(payload, now)
+
+async def extract_event(
+    user_message: str,
+    agent_reply: str,
+    baby_name: str,
+    now: datetime | None = None,
+) -> ExtractedEvent | None:
+    """
+    Back-compat single-event wrapper. Returns the FIRST extracted event or None.
+
+    Prefer extract_events() in new code — this wrapper silently drops every
+    event after the first and exists only for callers/tests written against the
+    original single-event contract.
+    """
+    events = await extract_events(user_message, agent_reply, baby_name, now)
+    return events[0] if events else None
