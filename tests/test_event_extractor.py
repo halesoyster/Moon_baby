@@ -334,3 +334,133 @@ class TestExtractEventPipeline:
             now=NOW,
         )
         assert out is None
+
+
+# ---------------------------------------------------------------------------
+# 4. _coerce_payloads — array / object / prose-tolerant JSON extraction
+# ---------------------------------------------------------------------------
+
+class TestCoercePayloads:
+    def test_array_of_two(self):
+        out = ee._coerce_payloads('[{"event_type":"feed"},{"event_type":"sleep"}]')
+        assert [p["event_type"] for p in out] == ["feed", "sleep"]
+
+    def test_bare_object_back_compat(self):
+        out = ee._coerce_payloads('{"event_type":"diaper"}')
+        assert out == [{"event_type": "diaper"}]
+
+    def test_empty_array(self):
+        assert ee._coerce_payloads("[]") == []
+
+    def test_null_sentinel_passes_through(self):
+        # Validation (not coercion) is responsible for filtering this out.
+        assert ee._coerce_payloads('{"event_type": null}') == [{"event_type": None}]
+
+    def test_trailing_prose_after_array(self):
+        # THE production bug: a valid array followed by Haiku's commentary used
+        # to raise "Extra data" and drop every event. raw_decode must recover it.
+        text = '[{"event_type":"feed"},{"event_type":"sleep"}]\n\nThis logs two events.'
+        out = ee._coerce_payloads(text)
+        assert [p["event_type"] for p in out] == ["feed", "sleep"]
+
+    def test_trailing_prose_after_object(self):
+        text = '{"event_type":"feed"}\n\nNote: I recorded the feed for you.'
+        assert ee._coerce_payloads(text) == [{"event_type": "feed"}]
+
+    def test_leading_prose_before_array(self):
+        text = 'Here is the data:\n[{"event_type":"diaper"}]'
+        out = ee._coerce_payloads(text)
+        assert [p["event_type"] for p in out] == ["diaper"]
+
+    def test_garbage_returns_empty(self):
+        assert ee._coerce_payloads("sorry, I cannot help with that") == []
+        assert ee._coerce_payloads("") == []
+
+    def test_array_drops_non_dict_elements(self):
+        out = ee._coerce_payloads('[{"event_type":"feed"}, "junk", 42]')
+        assert out == [{"event_type": "feed"}]
+
+
+# ---------------------------------------------------------------------------
+# 5. extract_events — multi-event pipeline with Haiku mocked
+# ---------------------------------------------------------------------------
+
+class TestExtractEventsPipeline:
+    async def test_multi_event_array_real_world(self, monkeypatch):
+        """The exact prod failure: 'fed at 7:50 both sides, bed at 9:15' -> array."""
+        response = (
+            "```json\n"
+            "[\n"
+            '  {"event_type":"feed","event_timestamp":"2026-05-27T11:50:00Z",'
+            '"parsed_data":{"method":"breast","side":"both"}},\n'
+            '  {"event_type":"sleep","event_timestamp":"2026-05-27T13:15:00Z",'
+            '"parsed_data":{"start_time":"2026-05-27T13:15:00Z"}}\n'
+            "]\n"
+            "```\n"
+            "Both events have been recorded."  # trailing prose — must be ignored
+        )
+
+        def _fake_create(**kwargs):
+            return _haiku_response(response)
+
+        client = ee._get_client()
+        monkeypatch.setattr(client.messages, "create", _fake_create)
+
+        out = await ee.extract_events(
+            user_message="fed at 7:50 both sides, then bed at 9:15",
+            agent_reply="Sounds like a smooth evening.",
+            baby_name="Cleo",
+            now=NOW,
+        )
+        assert [e.event_type for e in out] == ["feed", "sleep"]
+        assert out[0].parsed_data["side"] == "both"
+
+    async def test_one_invalid_element_is_dropped(self, monkeypatch):
+        response = (
+            '[{"event_type":"feed","event_timestamp":"2026-05-27T11:50:00Z",'
+            '"parsed_data":{"method":"breast"}},'
+            '{"event_type":"feed","event_timestamp":"2026-05-27T12:00:00Z",'
+            '"parsed_data":{"method":"telepathy"}}]'
+        )
+
+        def _fake_create(**kwargs):
+            return _haiku_response(response)
+
+        client = ee._get_client()
+        monkeypatch.setattr(client.messages, "create", _fake_create)
+
+        out = await ee.extract_events(
+            user_message="she fed twice", agent_reply="ok", baby_name="Cleo", now=NOW
+        )
+        assert len(out) == 1
+        assert out[0].parsed_data["method"] == "breast"
+
+    async def test_empty_array_returns_empty(self, monkeypatch):
+        def _fake_create(**kwargs):
+            return _haiku_response("[]")
+
+        client = ee._get_client()
+        monkeypatch.setattr(client.messages, "create", _fake_create)
+
+        out = await ee.extract_events(
+            user_message="thanks Luna!", agent_reply="anytime", baby_name="Cleo", now=NOW
+        )
+        assert out == []
+
+    async def test_single_object_back_compat(self, monkeypatch):
+        response = (
+            '{"event_type":"diaper","event_timestamp":"2026-05-27T12:00:00Z",'
+            '"parsed_data":{"diaper_type":"wet"}}'
+        )
+
+        def _fake_create(**kwargs):
+            return _haiku_response(response)
+
+        client = ee._get_client()
+        monkeypatch.setattr(client.messages, "create", _fake_create)
+
+        out = await ee.extract_events(
+            user_message="wet diaper", agent_reply="ok", baby_name="Cleo", now=NOW
+        )
+        assert len(out) == 1
+        assert out[0].event_type == "diaper"

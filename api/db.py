@@ -105,7 +105,9 @@ def _format_event_detail(event_type: str, parsed: dict) -> str:
         if method:
             parts.append(str(method))
         side = parsed.get("side")
-        if side:
+        if side == "both":
+            parts.append("both sides")
+        elif side:
             parts.append(f"{side} side")
         duration = parsed.get("duration_minutes")
         if duration:
@@ -123,7 +125,7 @@ def _format_event_detail(event_type: str, parsed: dict) -> str:
         if duration:
             parts.append(f"{duration} min")
         elif parsed.get("start_time") and not parsed.get("end_time"):
-            parts.append("started, not yet ended")
+            parts.append("ongoing")
         elif parsed.get("end_time") and not parsed.get("start_time"):
             parts.append("woke up")
         notes = parsed.get("notes")
@@ -140,6 +142,53 @@ def _format_event_detail(event_type: str, parsed: dict) -> str:
             parts.append(str(notes))
         return ", ".join(parts)
     return ""
+
+
+def format_logged_confirmation(
+    saved_events: list, baby_name: str, tz_name: str | None = None
+) -> str:
+    """
+    Build the deterministic 'here's what I saved to the record' line appended to
+    Luna's reply. Driven ENTIRELY by rows that actually persisted to `events` —
+    this is the verify-then-confirm guarantee, so the confirmation can never
+    claim something was logged that wasn't.
+
+    `saved_events` is a list of objects/dicts exposing `event_type`,
+    `event_timestamp`, and `parsed_data`. `baby_name` is rendered at runtime
+    from families.baby_name (never hardcoded). Returns "" for an empty list.
+    """
+    if not saved_events:
+        return ""
+
+    try:
+        tz = ZoneInfo(tz_name) if tz_name else ZoneInfo("UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+
+    from datetime import timezone as _tz
+
+    def _get(e, attr):
+        return e.get(attr) if isinstance(e, dict) else getattr(e, attr)
+
+    lines = []
+    for e in saved_events:
+        dt = _get(e, "event_timestamp")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_tz.utc)
+        when = dt.astimezone(tz).strftime("%-I:%M %p")
+        etype = _get(e, "event_type")
+        parsed = _get(e, "parsed_data") or {}
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except ValueError:
+                parsed = {}
+        detail = _format_event_detail(etype, parsed)
+        suffix = f" ({detail})" if detail else ""
+        lines.append(f"• {when} — {etype}{suffix}")
+
+    header = f"📝 Logged to {baby_name}'s record:"
+    return header + "\n" + "\n".join(lines)
 
 
 async def load_recent_events_summary(
