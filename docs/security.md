@@ -146,6 +146,16 @@ db.events.all()
 
 **What this prevents:** Any bug, misconfiguration, or attack that could expose one family's data to another.
 
+**Write-path isolation (event corrections):** The write-then-fix feature lets a caregiver
+mutate an already-logged event (`api.db.update_event` / `delete_event`) — a new write
+surface, so the boundary must hold on UPDATE and DELETE, not just SELECT. The `events` RLS
+policy is a `USING` clause, which Postgres also evaluates on UPDATE/DELETE, so a row from
+another family is invisible and unmutatable: a cross-family `event_id` matches zero rows and
+returns `None` rather than erroring. The functions also carry an explicit `family_id`
+predicate as defense-in-depth, and every correction/deletion writes a before/after row to the
+audit log (Defense 10). Cross-family UPDATE/DELETE are covered by `tests/test_rls.py` against
+a real two-family fixture.
+
 ---
 
 ## Defense 7 — Source Validation

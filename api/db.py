@@ -299,6 +299,148 @@ async def save_event(
     return event_id
 
 
+def _event_snapshot(row) -> dict:
+    """JSON-serialisable {event_type, event_timestamp, parsed_data} from an
+    events row — used for before/after audit values and correction confirmations."""
+    parsed = row["parsed_data"]
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except ValueError:
+            parsed = {}
+    ts = row["event_timestamp"]
+    return {
+        "event_type": row["event_type"],
+        "event_timestamp": ts.isoformat() if hasattr(ts, "isoformat") else ts,
+        "parsed_data": parsed,
+    }
+
+
+async def update_event(
+    *,
+    event_id: str,
+    family_id: str,
+    conn: asyncpg.Connection,
+    member_id: str | None = None,
+    event_type: str | None = None,
+    event_timestamp=None,
+    parsed_data: dict | None = None,
+) -> dict | None:
+    """
+    Apply an in-place correction to one of the family's OWN events. Only the
+    fields passed (non-None) change; the rest are preserved.
+
+    Security: caller MUST set_rls_context() to `family_id` first. The events
+    RLS policy (USING family_id = app.current_family_id) makes any other
+    family's row invisible — it cannot be read or written here — and the
+    explicit `family_id` predicate is belt-and-suspenders on top of that. So a
+    cross-family or unknown event_id matches nothing and returns None: never an
+    error, never a cross-tenant write.
+
+    Writes a before/after audit_log row (action='event_corrected'). Returns the
+    updated event as a dict shaped for format_logged_confirmation
+    ({event_id, event_type, event_timestamp, parsed_data}), or None if no row
+    matched.
+    """
+    old = await conn.fetchrow(
+        """
+        SELECT event_type, event_timestamp, parsed_data
+          FROM events
+         WHERE event_id = $1 AND family_id = $2
+        """,
+        uuid.UUID(event_id), uuid.UUID(family_id),
+    )
+    if old is None:
+        return None
+
+    new_type = event_type if event_type is not None else old["event_type"]
+    new_ts = event_timestamp if event_timestamp is not None else old["event_timestamp"]
+    if parsed_data is not None:
+        new_parsed = parsed_data
+    else:
+        new_parsed = old["parsed_data"]
+        if isinstance(new_parsed, str):
+            new_parsed = json.loads(new_parsed)
+
+    row = await conn.fetchrow(
+        """
+        UPDATE events
+           SET event_type = $3, event_timestamp = $4, parsed_data = $5::jsonb
+         WHERE event_id = $1 AND family_id = $2
+        RETURNING event_id::text, event_type, event_timestamp, parsed_data
+        """,
+        uuid.UUID(event_id), uuid.UUID(family_id),
+        new_type, new_ts, json.dumps(new_parsed),
+    )
+    if row is None:
+        return None
+
+    await conn.execute(
+        """
+        INSERT INTO audit_log
+            (family_id, member_id, action, field_changed, old_value, new_value)
+        VALUES ($1, $2, 'event_corrected', 'event', $3, $4)
+        """,
+        uuid.UUID(family_id),
+        uuid.UUID(member_id) if member_id else None,
+        json.dumps(_event_snapshot(old)),
+        json.dumps(_event_snapshot(row)),
+    )
+
+    snap = _event_snapshot(row)
+    return {
+        "event_id": row["event_id"],
+        "event_type": row["event_type"],
+        "event_timestamp": row["event_timestamp"],
+        "parsed_data": snap["parsed_data"],
+    }
+
+
+async def delete_event(
+    *,
+    event_id: str,
+    family_id: str,
+    conn: asyncpg.Connection,
+    member_id: str | None = None,
+) -> dict | None:
+    """
+    Delete one of the family's OWN events. Same RLS guarantees as update_event:
+    a cross-family or unknown event_id matches nothing and returns None.
+
+    Writes an audit_log row (action='event_deleted', old_value = JSON snapshot).
+    Returns the deleted event snapshot, or None if no row matched.
+    """
+    old = await conn.fetchrow(
+        """
+        SELECT event_type, event_timestamp, parsed_data
+          FROM events
+         WHERE event_id = $1 AND family_id = $2
+        """,
+        uuid.UUID(event_id), uuid.UUID(family_id),
+    )
+    if old is None:
+        return None
+
+    status = await conn.execute(
+        "DELETE FROM events WHERE event_id = $1 AND family_id = $2",
+        uuid.UUID(event_id), uuid.UUID(family_id),
+    )
+    if status == "DELETE 0":
+        return None
+
+    await conn.execute(
+        """
+        INSERT INTO audit_log
+            (family_id, member_id, action, field_changed, old_value)
+        VALUES ($1, $2, 'event_deleted', 'event', $3)
+        """,
+        uuid.UUID(family_id),
+        uuid.UUID(member_id) if member_id else None,
+        json.dumps(_event_snapshot(old)),
+    )
+    return _event_snapshot(old)
+
+
 # ---------------------------------------------------------------------------
 # Invitation flow (Sprint 3)
 # ---------------------------------------------------------------------------
