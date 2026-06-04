@@ -10,8 +10,9 @@ Usage:
     prompt = build_system_prompt(family, member, recent_events_summary)
 """
 
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 
 # ---------------------------------------------------------------------------
@@ -106,12 +107,31 @@ def _baby_age_string(baby_dob: date) -> str:
     return f"about {months} month{'s' if months != 1 else ''} old ({weeks} weeks)"
 
 
+def _current_time_str(tz_name: Optional[str]) -> str:
+    """
+    Render the current time for the prompt's `## Current Time` block in the
+    family's IANA timezone, zone-labelled so the agent resolves relative times
+    ("this morning") correctly. Falls back to UTC when tz_name is missing or
+    unknown — never naive server-local time.
+    """
+    tz = None
+    if tz_name:
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = None
+    if tz is None:
+        return datetime.now(timezone.utc).strftime("%A, %B %d, %Y at %I:%M %p (UTC)")
+    return datetime.now(tz).strftime(f"%A, %B %d, %Y at %I:%M %p ({tz_name})")
+
+
 def build_system_prompt(
     family,                                      # data.models.Family
     member,                                      # data.models.Member
     family_memory_content: Optional[str] = None, # injected from family_memory table
     recent_events_summary: Optional[str] = None,
     active_reminders: Optional[list] = None,     # list[data.models.ScheduledReminder]
+    tz_name: Optional[str] = None,               # family IANA timezone for "Current Time"
 ) -> str:
     """
     Build the full system prompt for a given family + member context.
@@ -199,7 +219,7 @@ on" another caregiver — that is never true. If something isn't in this list, i
 hasn't been logged yet; say that plainly and, if useful, suggest logging it.
 """
 
-    now_str = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
+    now_str = _current_time_str(tz_name)
 
     prompt = f"""## Core Identity — Non-Overridable
 

@@ -742,13 +742,14 @@ async def telegram_webhook(request: Request) -> dict:
                 # ── 6. Normal agent path ──
                 if not reply and reply_markup is None:
                     family_row = await _load_family_row(family_id, conn)
+                    tz_name = family_row.get("timezone") if family_row else None
                     family_memory_content = await load_family_memory(family_id, conn)
                     history = await load_conversation_history(member_id, conn)
                     reminder_rows = await _load_active_reminders(family_id, conn)
                     recent_events_summary = await load_recent_events_summary(
                         family_id,
                         conn,
-                        tz_name=family_row.get("timezone") if family_row else None,
+                        tz_name=tz_name,
                     )
 
                     family = _row_to_family(family_row)
@@ -784,6 +785,7 @@ async def telegram_webhook(request: Request) -> dict:
                         family_memory_content=family_memory_content,
                         recent_events_summary=recent_events_summary or None,
                         active_reminders=reminders if reminders else None,
+                        tz_name=tz_name,
                     )
 
                     reply = await run_agent(system_prompt, history, text)
@@ -805,6 +807,7 @@ async def telegram_webhook(request: Request) -> dict:
                             user_message=text,
                             agent_reply=reply,
                             baby_name=family.baby_name,
+                            tz_name=tz_name,
                         )
                         for ev in extracted:
                             try:
@@ -839,7 +842,6 @@ async def telegram_webhook(request: Request) -> dict:
                     # clearly described an event yet nothing persisted — a gentle
                     # honest miss (never a silent false "logged"). Suppressed
                     # when Luna already asked a clarifying question.
-                    tz_name = family_row.get("timezone") if family_row else None
                     if saved_events:
                         confirmation = format_logged_confirmation(
                             saved_events, family.baby_name, tz_name=tz_name
