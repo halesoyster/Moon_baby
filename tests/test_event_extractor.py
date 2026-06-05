@@ -464,3 +464,70 @@ class TestExtractEventsPipeline:
         )
         assert len(out) == 1
         assert out[0].event_type == "diaper"
+
+
+# ---------------------------------------------------------------------------
+# 6. Timezone — the extraction prompt MUST carry the family's local zone so a
+#    spoken wall-clock time ("12:30pm") is resolved in that zone and stored as
+#    the correct UTC instant. Without it, local time was stored as UTC and read
+#    back shifted by the offset (the -6h MDT bug seen in production).
+# ---------------------------------------------------------------------------
+
+class TestTimezoneInPrompt:
+    def _capture_prompt(self, monkeypatch) -> dict:
+        captured: dict = {}
+
+        def _fake_create(**kwargs):
+            captured["prompt"] = kwargs["messages"][0]["content"]
+            return _haiku_response("[]")
+
+        client = ee._get_client()
+        monkeypatch.setattr(client.messages, "create", _fake_create)
+        return captured
+
+    async def test_prompt_includes_iana_zone_and_local_anchor(self, monkeypatch):
+        captured = self._capture_prompt(monkeypatch)
+        # 21:30 UTC == 3:30 PM in America/Denver (MDT, UTC-6)
+        await ee.extract_events(
+            user_message="she napped at 1:15pm",
+            agent_reply="ok",
+            baby_name="Cleo",
+            now=datetime(2026, 6, 4, 21, 30, tzinfo=timezone.utc),
+            tz_name="America/Denver",
+        )
+        p = captured["prompt"]
+        assert "America/Denver" in p          # the zone reaches the model
+        assert "03:30 PM" in p                # local anchor, not 09:30 PM UTC
+        assert "21:30" in p                   # UTC also present for reference
+
+    async def test_defaults_to_utc_when_no_zone(self, monkeypatch):
+        captured = self._capture_prompt(monkeypatch)
+        await ee.extract_events(
+            user_message="she napped at 1pm",
+            agent_reply="ok",
+            baby_name="Cleo",
+            now=NOW,                          # 2026-05-27 12:00 UTC
+            tz_name=None,
+        )
+        p = captured["prompt"]
+        assert "UTC" in p
+        assert "12:00 PM" in p
+
+    async def test_bogus_zone_falls_back_to_utc_and_never_leaks(self, monkeypatch):
+        captured = self._capture_prompt(monkeypatch)
+        await ee.extract_events(
+            user_message="wet diaper at noon",
+            agent_reply="ok",
+            baby_name="Cleo",
+            now=NOW,
+            tz_name="Mars/Olympus_Mons",
+        )
+        p = captured["prompt"]
+        assert "Mars" not in p                # bogus zone never reaches the model
+        assert "UTC" in p
+
+    def test_safe_zone_resolves_and_falls_back(self):
+        assert ee._safe_zone("America/Denver").key == "America/Denver"
+        assert ee._safe_zone(None).key == "UTC"
+        assert ee._safe_zone("").key == "UTC"
+        assert ee._safe_zone("Not/AZone").key == "UTC"

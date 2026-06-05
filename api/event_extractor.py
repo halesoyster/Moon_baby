@@ -29,6 +29,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import anthropic
 from dotenv import load_dotenv
@@ -154,9 +155,16 @@ DIAPER:
 Rules:
 - Return one array element per distinct event. Never merge two feeds, or a
   feed and a sleep, into a single element.
-- event_timestamp is when the event happened, not when it was logged.
-- "just now", "she's nursing now", present-tense → use current time.
-- "an hour ago", "at 8pm", "this morning" → resolve relative to current time.
+- event_timestamp is when the event happened, not when it was logged, and must
+  be ISO 8601 in UTC (suffix Z or +00:00).
+- TIMEZONE — IMPORTANT: the caregiver speaks in their LOCAL time, {tz_name}.
+  Every clock time they mention ("8pm", "12:30", "at 2", "this morning") is in
+  that local zone, NOT UTC. Convert each event_timestamp to UTC before returning:
+    - "just now" / present tense ("she's nursing now") → the current time below.
+    - "an hour ago", "20 min ago" → current time minus that amount.
+    - "at 8pm", "12:30" → that wall-clock time in {tz_name} (today), expressed
+      in UTC. If that local time would be in the future relative to now, it
+      means the same time YESTERDAY (local).
 - If the caregiver only asked a question or made a comment with no event,
   return []. Examples: "what was the last feed?", "she seems fussy",
   "thanks", "good morning".
@@ -170,7 +178,9 @@ Examples:
 - "fed at 7:50 both sides, then down for bed at 9:15" → a feed element AND a sleep element
 - "thanks Luna" → []
 
-Current time (UTC): {now_iso}
+Current time:
+  - Local ({tz_name}): {now_local}
+  - UTC: {now_iso}
 Baby name: {baby_name}
 
 Caregiver message:
@@ -349,17 +359,34 @@ def _coerce_payloads(text: str) -> list[dict]:
     return []
 
 
+def _safe_zone(tz_name: str | None) -> ZoneInfo:
+    """ZoneInfo for tz_name; fall back to UTC on a missing or unknown zone."""
+    if not tz_name:
+        return ZoneInfo("UTC")
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        log.warning("extractor: unknown timezone %r — falling back to UTC", tz_name)
+        return ZoneInfo("UTC")
+
+
 async def extract_events(
     user_message: str,
     agent_reply: str,
     baby_name: str,
     now: datetime | None = None,
+    tz_name: str | None = None,
 ) -> list[ExtractedEvent]:
     """
     Run the extraction pipeline. Returns a list of validated ExtractedEvents —
     one per distinct event in the message (a voice memo frequently contains
     several). Returns [] on any non-recoverable condition (no event, parse
     failure, API error). Never raises.
+
+    `tz_name` is the family's IANA timezone (e.g. "America/Denver"). Caregivers
+    speak in local wall-clock time, so the extractor MUST know the zone to turn
+    "12:30pm" into the correct UTC instant — without it, spoken times are stored
+    as UTC and render back shifted by the offset. Defaults to UTC when absent.
 
     Caller is responsible for the DB writes (see api.db.save_event).
     """
@@ -369,8 +396,13 @@ async def extract_events(
     if not _likely_event(user_message, agent_reply):
         return []
 
+    tz = _safe_zone(tz_name)
+    now_local = now.astimezone(tz)
+
     prompt = _EXTRACTION_PROMPT_TEMPLATE.format(
         now_iso=now.isoformat(),
+        now_local=now_local.strftime("%Y-%m-%d %I:%M %p"),
+        tz_name=tz.key,  # resolved zone — a bogus tz_name becomes "UTC", never leaks
         baby_name=baby_name,
         user_message=user_message.replace('"""', "'''"),
         agent_reply=(agent_reply or "").replace('"""', "'''"),
@@ -404,6 +436,7 @@ async def extract_event(
     agent_reply: str,
     baby_name: str,
     now: datetime | None = None,
+    tz_name: str | None = None,
 ) -> ExtractedEvent | None:
     """
     Back-compat single-event wrapper. Returns the FIRST extracted event or None.
@@ -412,5 +445,5 @@ async def extract_event(
     event after the first and exists only for callers/tests written against the
     original single-event contract.
     """
-    events = await extract_events(user_message, agent_reply, baby_name, now)
+    events = await extract_events(user_message, agent_reply, baby_name, now, tz_name)
     return events[0] if events else None

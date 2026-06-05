@@ -15,6 +15,13 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      # Email newsletter (Resend). Set values in the Render dashboard. The
+      # sending domain must be verified or sends fall back to the Resend
+      # account owner's address via onboarding@resend.dev. See .env.example.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: NEWSLETTER_FROM_EMAIL
+        sync: false
       - key: WHISPER_CLI
         value: ""
       - key: WHISPER_MODEL

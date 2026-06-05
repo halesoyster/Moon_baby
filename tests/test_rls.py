@@ -368,3 +368,75 @@ async def test_unknown_family_id_returns_no_rows():
             assert len(rows) == 0, "Unknown RLS context must return 0 rows"
     finally:
         await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Write-path isolation — UPDATE / DELETE on events (event-correction primitive)
+#
+# A row must be visible under the caller's RLS context to be mutated, so a
+# cross-family event_id matches zero rows. This proves the correction feature
+# (api.db.update_event / delete_event) cannot reach across families even if the
+# application's explicit family_id predicate were ever dropped — RLS alone holds.
+# ---------------------------------------------------------------------------
+
+async def test_family_a_cannot_update_family_b_event():
+    """An UPDATE under Family A's context cannot touch Family B's event."""
+    conn = await make_conn()
+    try:
+        async with conn.transaction():
+            await set_rls(conn, FAM_A)
+            # Deliberately NO family_id predicate — rely solely on RLS to block it.
+            status = await conn.execute(
+                "UPDATE events SET parsed_data = $2::jsonb WHERE event_id = $1",
+                uuid.UUID(EVT_B), json.dumps({"notes": "hijacked"}),
+            )
+            assert status == "UPDATE 0", "RLS must block cross-family UPDATE"
+        # EVT_B is untouched (read as postgres / BYPASSRLS).
+        row = await conn.fetchrow(
+            "SELECT parsed_data FROM events WHERE event_id = $1", uuid.UUID(EVT_B)
+        )
+        parsed = row["parsed_data"]
+        if isinstance(parsed, str):
+            parsed = json.loads(parsed)
+        assert parsed.get("notes") == "rls test", "Family B's event must be unchanged"
+    finally:
+        await conn.close()
+
+
+async def test_family_a_can_update_own_event():
+    """Positive control: the same UPDATE under the owning family succeeds."""
+    conn = await make_conn()
+    try:
+        async with conn.transaction():
+            await set_rls(conn, FAM_A)
+            status = await conn.execute(
+                "UPDATE events SET parsed_data = $2::jsonb WHERE event_id = $1",
+                uuid.UUID(EVT_A), json.dumps({"notes": "corrected"}),
+            )
+            assert status == "UPDATE 1", "Family A should update its own event"
+            # Revert within the same tx so the shared fixture is undisturbed.
+            await conn.execute(
+                "UPDATE events SET parsed_data = $2::jsonb WHERE event_id = $1",
+                uuid.UUID(EVT_A), json.dumps({"notes": "rls test"}),
+            )
+    finally:
+        await conn.close()
+
+
+async def test_family_a_cannot_delete_family_b_event():
+    """A DELETE under Family A's context cannot remove Family B's event."""
+    conn = await make_conn()
+    try:
+        async with conn.transaction():
+            await set_rls(conn, FAM_A)
+            status = await conn.execute(
+                "DELETE FROM events WHERE event_id = $1", uuid.UUID(EVT_B)
+            )
+            assert status == "DELETE 0", "RLS must block cross-family DELETE"
+        # EVT_B survives.
+        row = await conn.fetchrow(
+            "SELECT event_id FROM events WHERE event_id = $1", uuid.UUID(EVT_B)
+        )
+        assert row is not None, "Family B's event must survive A's delete attempt"
+    finally:
+        await conn.close()
