@@ -39,17 +39,23 @@ from api.db import (
     get_conn,
     init_pool,
     is_chat_id_provisioned,
+    delete_event,
+    format_correction_confirmation,
+    format_deletion_confirmation,
     format_logged_confirmation,
     load_conversation_history,
     load_family_memory,
+    load_recent_events,
     load_recent_events_summary,
     lookup_invitation,
     record_invitation_claim_failure,
     resolve_family,
     save_event,
     save_message,
+    update_event,
 )
 from api.event_extractor import extract_events, looks_like_event
+from api.event_corrector import looks_like_correction, resolve_correction
 from api.injection import check_for_injection
 from api.middleware import set_rls_context
 from data.models import Family, Member
@@ -791,66 +797,19 @@ async def telegram_webhook(request: Request) -> dict:
                     reply = await run_agent(system_prompt, history, text)
                     await save_message(family_id, member_id, "user", text, conn)
 
-                    # Second-pass structured extraction (Haiku). The agent
-                    # never touches the DB; this is where free-form text becomes
-                    # rows in `events`. A single message can describe several
-                    # events, so we extract a LIST and write each one.
-                    #
-                    # Verify-then-confirm: Luna's conversational reply no longer
-                    # asserts that anything was saved (see system_prompt.py). We
-                    # append a deterministic confirmation built only from rows
-                    # that actually persisted — so the "Logged" line can never
-                    # be a lie. Extraction failures are non-fatal to the chat.
-                    saved_events = []
-                    try:
-                        extracted = await extract_events(
-                            user_message=text,
-                            agent_reply=reply,
-                            baby_name=family.baby_name,
-                            tz_name=tz_name,
-                        )
-                        for ev in extracted:
-                            try:
-                                await save_event(
-                                    family_id=family_id,
-                                    logged_by_member_id=member_id,
-                                    event_type=ev.event_type,
-                                    event_timestamp=ev.event_timestamp,
-                                    parsed_data=ev.parsed_data,
-                                    raw_transcript=text,
-                                    conn=conn,
-                                )
-                                saved_events.append(ev)
-                            except Exception:
-                                log.exception(
-                                    "save_event failed for family=%s type=%s",
-                                    family_id, ev.event_type,
-                                )
-                        if saved_events:
-                            log.info(
-                                "events logged: family=%s count=%d types=%s",
-                                family_id, len(saved_events),
-                                [e.event_type for e in saved_events],
-                            )
-                    except Exception:
-                        log.exception(
-                            "event extraction failed for family=%s — "
-                            "caregiver reply unaffected", family_id,
-                        )
-
-                    # Append the verify-then-confirm line, or — if the turn
-                    # clearly described an event yet nothing persisted — a gentle
-                    # honest miss (never a silent false "logged"). Suppressed
-                    # when Luna already asked a clarifying question.
-                    if saved_events:
-                        confirmation = format_logged_confirmation(
-                            saved_events, family.baby_name, tz_name=tz_name
-                        )
-                        reply = f"{reply}\n\n{confirmation}"
-                    elif looks_like_event(text, reply) and "?" not in reply[-3:]:
-                        reply = (
-                            f"{reply}\n\n⚠️ I didn't catch specific enough details to "
-                            "log that — mind telling me again with the time?"
+                    # Write-then-fix first: if this turn amends or removes a
+                    # recent event, apply it (RLS-scoped) and skip logging.
+                    # Otherwise fall through to the second-pass extraction that
+                    # turns free-form text into rows in `events`. Both paths are
+                    # non-fatal to the chat — a failure never blocks the reply.
+                    applied, reply = await _maybe_apply_correction(
+                        text=text, reply=reply, family_id=family_id, family=family,
+                        member_id=member_id, tz_name=tz_name, conn=conn,
+                    )
+                    if not applied:
+                        reply = await _extract_and_confirm(
+                            text=text, reply=reply, family_id=family_id, family=family,
+                            member_id=member_id, tz_name=tz_name, conn=conn,
                         )
 
                     await save_message(family_id, member_id, "assistant", reply, conn)
@@ -879,6 +838,104 @@ async def telegram_webhook(request: Request) -> dict:
         await send_telegram_message(chat_id, page)
 
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Logging / correction helpers (called from the webhook's normal agent path)
+# ---------------------------------------------------------------------------
+
+async def _maybe_apply_correction(
+    *, text: str, reply: str, family_id: str, family, member_id: str, tz_name, conn,
+) -> tuple[bool, str]:
+    """
+    If this turn corrects or deletes one of the family's recent events, apply it
+    via the RLS-scoped primitive and append a deterministic confirmation.
+    Returns (applied, reply). Non-fatal: any failure returns (False, reply) so
+    the turn falls through to normal logging.
+    """
+    if not looks_like_correction(text):
+        return False, reply
+    try:
+        recent = await load_recent_events(family_id, conn, hours=24, tz_name=tz_name)
+        if not recent:
+            return False, reply
+        corr = await resolve_correction(
+            user_message=text, agent_reply=reply, recent_events=recent, tz_name=tz_name,
+        )
+        if corr is None:
+            return False, reply
+        if corr.action == "delete":
+            removed = await delete_event(
+                event_id=corr.event_id, family_id=family_id,
+                member_id=member_id, conn=conn,
+            )
+            if removed:
+                log.info("event deleted via correction: family=%s", family_id)
+                conf = format_deletion_confirmation(removed, family.baby_name, tz_name=tz_name)
+                return True, f"{reply}\n\n{conf}"
+        elif corr.action == "correct":
+            updated = await update_event(
+                event_id=corr.event_id, family_id=family_id, member_id=member_id,
+                event_type=corr.event_type, event_timestamp=corr.event_timestamp,
+                parsed_data=corr.parsed_data, conn=conn,
+            )
+            if updated:
+                log.info("event corrected via correction: family=%s", family_id)
+                conf = format_correction_confirmation(updated, family.baby_name, tz_name=tz_name)
+                return True, f"{reply}\n\n{conf}"
+    except Exception:
+        log.exception("correction handling failed for family=%s — falling through", family_id)
+    return False, reply
+
+
+async def _extract_and_confirm(
+    *, text: str, reply: str, family_id: str, family, member_id: str, tz_name, conn,
+) -> str:
+    """
+    Second-pass structured extraction (Haiku) + verify-then-confirm footer. The
+    agent never touches the DB; this is where free-form text becomes rows in
+    `events`. A single message can describe several events, so we extract a LIST
+    and write each. Returns the reply augmented with a deterministic 'Logged'
+    confirmation built only from rows that actually persisted (so the line can
+    never be a lie), or an honest miss. Extraction failures are non-fatal.
+    """
+    saved_events = []
+    try:
+        extracted = await extract_events(
+            user_message=text, agent_reply=reply,
+            baby_name=family.baby_name, tz_name=tz_name,
+        )
+        for ev in extracted:
+            try:
+                await save_event(
+                    family_id=family_id, logged_by_member_id=member_id,
+                    event_type=ev.event_type, event_timestamp=ev.event_timestamp,
+                    parsed_data=ev.parsed_data, raw_transcript=text, conn=conn,
+                )
+                saved_events.append(ev)
+            except Exception:
+                log.exception(
+                    "save_event failed for family=%s type=%s", family_id, ev.event_type
+                )
+        if saved_events:
+            log.info(
+                "events logged: family=%s count=%d types=%s",
+                family_id, len(saved_events), [e.event_type for e in saved_events],
+            )
+    except Exception:
+        log.exception(
+            "event extraction failed for family=%s — caregiver reply unaffected", family_id
+        )
+
+    if saved_events:
+        confirmation = format_logged_confirmation(saved_events, family.baby_name, tz_name=tz_name)
+        return f"{reply}\n\n{confirmation}"
+    if looks_like_event(text, reply) and "?" not in reply[-3:]:
+        return (
+            f"{reply}\n\n⚠️ I didn't catch specific enough details to "
+            "log that — mind telling me again with the time?"
+        )
+    return reply
 
 
 # ---------------------------------------------------------------------------

@@ -191,6 +191,47 @@ def format_logged_confirmation(
     return header + "\n" + "\n".join(lines)
 
 
+def _confirmation_line(prefix: str, event, baby_name: str, tz_name: str | None = None) -> str:
+    """
+    One-line correction/deletion confirmation, e.g.
+    '✏️ Updated Cleo's record: 12:30 PM — feed (bottle, 4 oz)'.
+    `event` is the dict returned by update_event / delete_event.
+    """
+    from datetime import timezone as _tz
+    try:
+        tz = ZoneInfo(tz_name) if tz_name else ZoneInfo("UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+
+    def _get(e, attr):
+        return e.get(attr) if isinstance(e, dict) else getattr(e, attr)
+
+    dt = _get(event, "event_timestamp")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_tz.utc)
+    when = dt.astimezone(tz).strftime("%-I:%M %p")
+    etype = _get(event, "event_type")
+    parsed = _get(event, "parsed_data") or {}
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except ValueError:
+            parsed = {}
+    detail = _format_event_detail(etype, parsed)
+    suffix = f" ({detail})" if detail else ""
+    return f"{prefix} {baby_name}'s record: {when} — {etype}{suffix}"
+
+
+def format_correction_confirmation(event, baby_name: str, tz_name: str | None = None) -> str:
+    """Deterministic confirmation appended after an event correction."""
+    return _confirmation_line("✏️ Updated", event, baby_name, tz_name)
+
+
+def format_deletion_confirmation(event, baby_name: str, tz_name: str | None = None) -> str:
+    """Deterministic confirmation appended after an event deletion."""
+    return _confirmation_line("🗑️ Removed from", event, baby_name, tz_name)
+
+
 async def load_recent_events_summary(
     family_id: str,
     conn: asyncpg.Connection,
@@ -243,6 +284,59 @@ async def load_recent_events_summary(
         lines.append(f"- {dt_local} — {r['event_type']}{suffix}")
 
     return "\n".join(lines)
+
+
+async def load_recent_events(
+    family_id: str,
+    conn: asyncpg.Connection,
+    hours: int = 24,
+    tz_name: str | None = None,
+) -> list[dict]:
+    """
+    Structured recent events (newest first) for the correction resolver: each
+    dict has event_id (str), event_type, event_timestamp (aware UTC datetime),
+    parsed_data (dict), and a local-time label. Caller MUST have
+    set_rls_context() to family_id first.
+
+    Distinct from load_recent_events_summary (which returns a prose block for
+    the system prompt) because the resolver needs the event_id to target a row.
+    """
+    from datetime import timezone as _tz
+    rows = await conn.fetch(
+        """
+        SELECT event_id::text, event_type, event_timestamp, parsed_data
+          FROM events
+         WHERE family_id = $1
+           AND event_timestamp > now() - make_interval(hours => $2)
+         ORDER BY event_timestamp DESC
+        """,
+        uuid.UUID(family_id),
+        hours,
+    )
+    try:
+        tz = ZoneInfo(tz_name) if tz_name else ZoneInfo("UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+
+    out: list[dict] = []
+    for r in rows:
+        parsed = r["parsed_data"] or {}
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except ValueError:
+                parsed = {}
+        dt = r["event_timestamp"]
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_tz.utc)
+        out.append({
+            "event_id": r["event_id"],
+            "event_type": r["event_type"],
+            "event_timestamp": dt,
+            "parsed_data": parsed,
+            "local_time": dt.astimezone(tz).strftime("%a %-I:%M %p"),
+        })
+    return out
 
 
 async def save_message(

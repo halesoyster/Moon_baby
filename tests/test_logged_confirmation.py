@@ -9,7 +9,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from api.db import format_logged_confirmation
+from api.db import (
+    format_correction_confirmation,
+    format_deletion_confirmation,
+    format_logged_confirmation,
+)
 
 
 class _Ev:
@@ -60,3 +64,30 @@ def test_bad_timezone_falls_back_to_utc():
     ev = _Ev("diaper", datetime(2026, 5, 27, 2, 0, tzinfo=timezone.utc), {"diaper_type": "wet"})
     out = format_logged_confirmation([ev], "Cleo", tz_name="Not/AReal_Zone")
     assert "2:00 AM" in out  # rendered in UTC, did not raise
+
+
+def test_correction_confirmation_renders():
+    # update_event returns a dict; the formatter must handle dicts.
+    ev = {
+        "event_type": "feed",
+        "event_timestamp": datetime(2026, 6, 4, 18, 30, tzinfo=timezone.utc),
+        "parsed_data": {"method": "bottle", "volume_oz": 4.0},
+    }
+    out = format_correction_confirmation(ev, "Cleo", tz_name="America/Denver")
+    assert out.startswith("✏️ Updated")
+    assert "Cleo's record" in out
+    assert "12:30 PM" in out  # 18:30 UTC -> 12:30 MDT
+    assert "bottle" in out and "4" in out
+
+
+def test_deletion_confirmation_renders():
+    ev = {
+        "event_type": "sleep",
+        "event_timestamp": datetime(2026, 6, 4, 19, 15, tzinfo=timezone.utc),
+        "parsed_data": {"duration_minutes": 45},
+    }
+    out = format_deletion_confirmation(ev, "Cleo", tz_name="America/Denver")
+    assert out.startswith("🗑️ Removed from")
+    assert "Cleo's record" in out
+    assert "1:15 PM" in out  # 19:15 UTC -> 1:15 MDT
+    assert "sleep" in out

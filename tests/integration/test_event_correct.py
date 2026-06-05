@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -141,3 +141,58 @@ async def test_update_unknown_event_is_safe_noop(db_conn, test_family):
             parsed_data={"method": "bottle", "volume_oz": 9.0},
         )
     assert result is None
+
+
+def _fake_haiku_resp(text: str):
+    class _B:
+        def __init__(self, t): self.text = t
+    class _R:
+        def __init__(self, t): self.content = [_B(t)]
+    return _R(text)
+
+
+async def test_resolver_to_update_seam(db_conn, test_family, monkeypatch):
+    """
+    End-to-end seam (minus the webhook HTTP layer + Sonnet): seed a feed,
+    load_recent_events surfaces it with its id under RLS, resolve_correction
+    (Haiku mocked) targets that id, and update_event applies it on the real DB.
+    """
+    from api import event_corrector as ec
+    from api.db import load_recent_events
+
+    fid, mid = test_family["family_id"], test_family["member_id"]
+    # Seed within the 24h window load_recent_events scans.
+    recent_ts = datetime.now(timezone.utc) - timedelta(hours=2)
+    evt_id, _ = await _seed_feed(db_conn, fid, mid, volume_oz=3.0, ts=recent_ts)
+
+    async with db_conn.transaction():
+        await _set_rls(db_conn, fid)
+        recent = await load_recent_events(fid, db_conn, hours=24, tz_name="America/Denver")
+    assert evt_id in [e["event_id"] for e in recent]
+
+    resp = json.dumps({
+        "action": "correct", "event_id": evt_id,
+        "changes": {"parsed_data": {"volume_oz": 5.0}},
+    })
+    monkeypatch.setenv("CLAUDE_API_KEY", "stub")
+    ec._client = None
+    client = ec._get_client()
+    monkeypatch.setattr(client.messages, "create", lambda **k: _fake_haiku_resp(resp))
+    try:
+        corr = await ec.resolve_correction(
+            user_message="actually that bottle was 5 oz", agent_reply="ok",
+            recent_events=recent, tz_name="America/Denver",
+        )
+        assert corr is not None and corr.event_id == evt_id
+
+        async with db_conn.transaction():
+            await _set_rls(db_conn, fid)
+            updated = await update_event(
+                event_id=corr.event_id, family_id=fid, member_id=mid,
+                event_type=corr.event_type, event_timestamp=corr.event_timestamp,
+                parsed_data=corr.parsed_data, conn=db_conn,
+            )
+        assert updated is not None
+        assert updated["parsed_data"]["volume_oz"] == 5.0
+    finally:
+        ec._client = None
