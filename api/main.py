@@ -114,33 +114,28 @@ _THRESHOLD_DETECTORS: dict[str, tuple[str, float]] = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from detectors.awake_window import start_scheduler as awake_sched
-    from detectors.data_freshness import start_scheduler as freshness_sched
-    from detectors.diaper_wet_low import start_scheduler as diaper_sched
-    from detectors.feed_count_eod import start_scheduler as eod_sched
-    from detectors.feed_gap import start_scheduler as gap_sched
     from detectors.vitamin_d import start_scheduler as vitd_sched
     from detectors.vitamin_k import start_scheduler as vitk_sched
     from jobs.daily_summary import start_scheduler as summary_sched
+    from jobs.eod_recap import start_scheduler as eod_recap_sched
     from jobs.observe_patterns import start_scheduler as observe_sched
     from jobs.weekly_newsletter import start_scheduler as weekly_sched
 
     await init_pool()
     log.info("DB pool initialised")
 
+    # Retired: feed_gap, data_freshness, awake_window, diaper_wet_low, feed_count_eod
+    # Replaced by eod_recap — one daily reconcile recap at 8pm local with a
+    # correction invite, instead of multiple real-time nudges.
     tasks = [
-        asyncio.create_task(gap_sched(),       name="feed_gap"),
-        asyncio.create_task(freshness_sched(), name="data_freshness"),
-        asyncio.create_task(eod_sched(),       name="feed_count_eod"),
-        asyncio.create_task(diaper_sched(),    name="diaper_wet_low"),
-        asyncio.create_task(awake_sched(),     name="awake_window"),
-        asyncio.create_task(vitd_sched(),      name="vitamin_d"),
-        asyncio.create_task(vitk_sched(),      name="vitamin_k"),
-        asyncio.create_task(summary_sched(),   name="daily_summary"),
-        asyncio.create_task(weekly_sched(),    name="weekly_newsletter"),
-        asyncio.create_task(observe_sched(),   name="observe_patterns"),
+        asyncio.create_task(vitd_sched(),          name="vitamin_d"),
+        asyncio.create_task(vitk_sched(),          name="vitamin_k"),
+        asyncio.create_task(summary_sched(),       name="daily_summary"),
+        asyncio.create_task(eod_recap_sched(),     name="eod_recap"),
+        asyncio.create_task(weekly_sched(),        name="weekly_newsletter"),
+        asyncio.create_task(observe_sched(),       name="observe_patterns"),
     ]
-    log.info("Started %d detector schedulers", len(tasks))
+    log.info("Started %d schedulers", len(tasks))
 
     yield
 
