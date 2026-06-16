@@ -1,4 +1,14 @@
 services:
+  - type: cron
+    name: moon-baby-keepalive
+    runtime: python
+    schedule: "0 12 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python scripts/keepalive.py
+    envVars:
+      - key: SUPABASE_DB_URL
+        sync: false
+
   - type: web
     name: moon-baby
     runtime: python
