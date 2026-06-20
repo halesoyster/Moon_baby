@@ -32,7 +32,7 @@ from fastapi import FastAPI, Request
 
 from agent.system_prompt import build_system_prompt
 from agent.welcome import render_welcome
-from api.agent import run_agent
+from api.agent import run_agent, run_agent_loop, ToolContext
 from api.db import (
     claim_invitation_and_provision_member,
     close_pool,
@@ -789,23 +789,43 @@ async def telegram_webhook(request: Request) -> dict:
                         tz_name=tz_name,
                     )
 
-                    reply = await run_agent(system_prompt, history, text)
+                    # Appendix C — double-write-safe tool loop integration.
+                    # The agent loop drives tool calls (log/correct/delete) inside
+                    # this RLS transaction. If it took a data action, skip the Haiku
+                    # extractor/corrector backstops to prevent double-writes. Backstops
+                    # remain active when no tool was called (Sprint 4 retires them).
+                    ctx = ToolContext(
+                        conn=conn,
+                        family_id=family_id,
+                        member_id=member_id,
+                        tz_name=tz_name,
+                        baby_name=family.baby_name,
+                    )
+                    reply = await run_agent_loop(system_prompt, history, text, ctx)
                     await save_message(family_id, member_id, "user", text, conn)
 
-                    # Write-then-fix first: if this turn amends or removes a
-                    # recent event, apply it (RLS-scoped) and skip logging.
-                    # Otherwise fall through to the second-pass extraction that
-                    # turns free-form text into rows in `events`. Both paths are
-                    # non-fatal to the chat — a failure never blocks the reply.
-                    applied, reply = await _maybe_apply_correction(
-                        text=text, reply=reply, family_id=family_id, family=family,
-                        member_id=member_id, tz_name=tz_name, conn=conn,
-                    )
-                    if not applied:
-                        reply = await _extract_and_confirm(
+                    if not ctx.took_data_action:
+                        # Backstop path: agent took no data action this turn.
+                        # Run the Haiku corrector/extractor to preserve logging
+                        # reliability during the transition (retire in Sprint 4).
+                        applied, reply = await _maybe_apply_correction(
                             text=text, reply=reply, family_id=family_id, family=family,
                             member_id=member_id, tz_name=tz_name, conn=conn,
                         )
+                        if not applied:
+                            reply = await _extract_and_confirm(
+                                text=text, reply=reply, family_id=family_id, family=family,
+                                member_id=member_id, tz_name=tz_name, conn=conn,
+                            )
+                    else:
+                        # Tool path: append the deterministic verify-then-confirm footer
+                        # built solely from what actually persisted — the guarantee that
+                        # the confirmation can never claim a write that didn't happen.
+                        footer = format_logged_confirmation(
+                            ctx.saved_events, family.baby_name, tz_name
+                        )
+                        if footer:
+                            reply = reply.rstrip() + "\n\n" + footer
 
                     await save_message(family_id, member_id, "assistant", reply, conn)
 
