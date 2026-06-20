@@ -46,9 +46,10 @@ class ToolContext:
     baby_name: str
 
     # Accumulators written by tool handlers
-    saved_events: list = field(default_factory=list)   # items from log_event
-    mutations: list = field(default_factory=list)       # items from correct/delete (Sprint 2)
-    took_data_action: bool = False                      # True if any write tool was called
+    saved_events: list = field(default_factory=list)        # items from log_event
+    mutations: list = field(default_factory=list)            # items from correct_event / delete_event
+    pending_proposals: list = field(default_factory=list)   # items from propose_memory (pending_id + text)
+    took_data_action: bool = False                           # True if any write tool was called
 
 
 # ---------------------------------------------------------------------------
