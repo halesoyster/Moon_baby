@@ -632,7 +632,8 @@ async def telegram_webhook(request: Request) -> dict:
     # Collected inside the transaction, consumed after it commits
     reply: str = ""
     reply_markup: dict | None = None
-    extra_messages: list[str] = []  # overflow pages for /memory full
+    extra_messages: list[str] = []       # overflow pages for /memory full
+    pending_proposals: list[dict] = []   # propose_memory keyboard sends (Sprint 2)
 
     try:
         async for conn in get_conn():
@@ -818,14 +819,27 @@ async def telegram_webhook(request: Request) -> dict:
                                 member_id=member_id, tz_name=tz_name, conn=conn,
                             )
                     else:
-                        # Tool path: append the deterministic verify-then-confirm footer
-                        # built solely from what actually persisted — the guarantee that
-                        # the confirmation can never claim a write that didn't happen.
-                        footer = format_logged_confirmation(
-                            ctx.saved_events, family.baby_name, tz_name
-                        )
-                        if footer:
-                            reply = reply.rstrip() + "\n\n" + footer
+                        # Tool path: build deterministic verify-then-confirm footer from
+                        # every write that actually persisted (logged + corrected + deleted).
+                        footer_parts: list[str] = []
+                        if ctx.saved_events:
+                            footer_parts.append(
+                                format_logged_confirmation(ctx.saved_events, family.baby_name, tz_name)
+                            )
+                        for m in ctx.mutations:
+                            if m["type"] == "correct":
+                                footer_parts.append(
+                                    format_correction_confirmation(m["event"], family.baby_name, tz_name)
+                                )
+                            elif m["type"] == "delete":
+                                footer_parts.append(
+                                    format_deletion_confirmation(m["event"], family.baby_name, tz_name)
+                                )
+                        if footer_parts:
+                            reply = reply.rstrip() + "\n\n" + "\n\n".join(footer_parts)
+
+                        # Collect memory proposals to send as keyboard messages after commit
+                        pending_proposals.extend(ctx.pending_proposals)
 
                     await save_message(family_id, member_id, "assistant", reply, conn)
 
@@ -851,6 +865,14 @@ async def telegram_webhook(request: Request) -> dict:
         await send_telegram_message(chat_id, reply)
     for page in extra_messages:
         await send_telegram_message(chat_id, page)
+
+    # Memory proposals from propose_memory tool: each gets its own keyboard message
+    for proposal in pending_proposals:
+        await send_telegram_message_with_buttons(
+            chat_id,
+            f"💭 Worth saving to memory?\n\n_{proposal['proposed_text']}_",
+            _proposal_keyboard(proposal["pending_id"]),
+        )
 
     return {"ok": True}
 

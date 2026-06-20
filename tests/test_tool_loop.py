@@ -1,13 +1,23 @@
 """
-moon_baby — Sprint 1 tool-loop tests
+moon_baby — Tool-loop integration tests (Sprint 1 + Sprint 2)
 
-Covers the log_event tool handler and the ToolContext machinery:
+Sprint 1 — log_event:
   - Happy path: log_event writes under the correct family's RLS context
-  - Cross-family isolation: a log_event call with another family_id in ctx
-    cannot reach that family's events (RLS blocks at DB layer)
-  - Role assertion: the write runs as moon_baby_app, not postgres
+  - Cross-family isolation: adversarial ctx cannot reach another family's data
+  - Role assertion: writes run as moon_baby_app, not postgres
+  - Multi-event accumulation in ctx.saved_events
 
-Runs against the real Supabase instance. Test data is cleaned up after.
+Sprint 2 — full tool suite + headline adversarial tests:
+  - query_events: own-family reads work; cross-family reads return nothing
+  - correct_event: patches without duplicating; cross-family event_id → None
+  - delete_event: removes own event; cross-family event_id → None
+  - get_daily_summary: returns aggregated text for the day
+  - propose_memory: creates pending_memories row; ctx.pending_proposals populated
+
+Headline security test (DoD): "a compromised agent calling any tool with another
+family's event_id returns / mutates nothing" — see test_adversarial_suite below.
+
+Runs against the real Supabase instance. All test data is cleaned up after.
 """
 
 from __future__ import annotations
@@ -333,4 +343,360 @@ async def test_multi_event_accumulates_saved_events():
                     "DELETE FROM events WHERE event_id = $1", uuid.UUID(eid)
                 )
         await conn2.close()
+        await conn.close()
+
+
+# ===========================================================================
+# Sprint 2 tests
+# ===========================================================================
+
+# ---------------------------------------------------------------------------
+# query_events
+# ---------------------------------------------------------------------------
+
+async def test_query_events_own_family():
+    """query_events returns this family's own events and no others."""
+    from api.agent import ToolContext
+    from tools.log_event import handle_log_event
+    from tools.query_events import handle_query_events
+
+    conn = await _make_conn()
+    written_id = None
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            r = await handle_log_event(
+                {"event_type": "diaper", "occurred_at_local": "now", "diaper_type": "wet"},
+                ctx,
+            )
+            written_id = r["event_id"]
+
+            result = await handle_query_events({"types": ["diaper"], "since": "1h"}, ctx)
+
+        assert result["success"] is True
+        assert result["count"] >= 1
+        ids = [e["event_id"] for e in result["events"]]
+        assert written_id in ids
+    finally:
+        if written_id:
+            conn2 = await _make_conn()
+            await conn2.execute("DELETE FROM events WHERE event_id = $1", uuid.UUID(written_id))
+            await conn2.close()
+        await conn.close()
+
+
+async def test_query_events_cannot_see_other_family():
+    """Under Family A's RLS context, query_events returns 0 rows for Family B's events."""
+    from api.agent import ToolContext
+    from tools.query_events import handle_query_events
+
+    # Seed an event for FAM_B via admin conn
+    admin = await _make_conn()
+    fam_b_event_id = str(uuid.uuid4())
+    from datetime import timezone as _tz
+    now = datetime.now(_tz.utc)
+    await admin.execute(
+        """
+        INSERT INTO events (event_id, family_id, logged_by_member_id,
+                            event_type, event_timestamp, parsed_data, created_at)
+        VALUES ($1, $2, $3, 'feed', $4, '{"method":"bottle"}'::jsonb, $4)
+        """,
+        uuid.UUID(fam_b_event_id), uuid.UUID(FAM_B), uuid.UUID(MEM_B), now,
+    )
+    await admin.close()
+
+    conn = await _make_conn()
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)  # Family A context
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            result = await handle_query_events({"since": "1h"}, ctx)
+
+        assert result["success"] is True
+        ids = [e["event_id"] for e in result["events"]]
+        assert fam_b_event_id not in ids, "Family B's event must not appear in Family A's query"
+    finally:
+        cleanup = await _make_conn()
+        await cleanup.execute("DELETE FROM events WHERE event_id = $1", uuid.UUID(fam_b_event_id))
+        await cleanup.close()
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# correct_event
+# ---------------------------------------------------------------------------
+
+async def test_correct_event_patches_without_duplicating():
+    """correct_event updates the event in place; total event count stays the same."""
+    from api.agent import ToolContext
+    from tools.log_event import handle_log_event
+    from tools.correct_event import handle_correct_event
+    from tools.query_events import handle_query_events
+
+    conn = await _make_conn()
+    written_id = None
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            r = await handle_log_event(
+                {"event_type": "feed", "occurred_at_local": "09:00",
+                 "feed_method": "bottle", "feed_volume_oz": 3.0},
+                ctx,
+            )
+            written_id = r["event_id"]
+
+            before = await handle_query_events({"types": ["feed"], "since": "1h"}, ctx)
+            count_before = before["count"]
+
+            corr = await handle_correct_event(
+                {"event_id": written_id, "feed_volume_oz": 4.0},
+                ctx,
+            )
+            assert corr["success"] is True
+
+            after = await handle_query_events({"types": ["feed"], "since": "1h"}, ctx)
+            assert after["count"] == count_before, "No duplicate should be created by correct_event"
+
+        assert len(ctx.mutations) == 1
+        assert ctx.mutations[0]["type"] == "correct"
+    finally:
+        if written_id:
+            conn2 = await _make_conn()
+            await conn2.execute("DELETE FROM events WHERE event_id = $1", uuid.UUID(written_id))
+            await conn2.close()
+        await conn.close()
+
+
+async def test_correct_event_other_family_returns_none():
+    """
+    Adversarial: correct_event with another family's event_id returns success=False.
+    The DB boundary (RLS + explicit family_id predicate) ensures no cross-family mutation.
+    """
+    from api.agent import ToolContext
+    from tools.correct_event import handle_correct_event
+
+    # Seed an event for FAM_B
+    admin = await _make_conn()
+    fam_b_event_id = str(uuid.uuid4())
+    from datetime import timezone as _tz
+    now = datetime.now(_tz.utc)
+    await admin.execute(
+        """
+        INSERT INTO events (event_id, family_id, logged_by_member_id,
+                            event_type, event_timestamp, parsed_data, created_at)
+        VALUES ($1, $2, $3, 'feed', $4, '{"method":"bottle","volume_oz":3.0}'::jsonb, $4)
+        """,
+        uuid.UUID(fam_b_event_id), uuid.UUID(FAM_B), uuid.UUID(MEM_B), now,
+    )
+    await admin.close()
+
+    conn = await _make_conn()
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            result = await handle_correct_event(
+                {"event_id": fam_b_event_id, "feed_volume_oz": 99.0},
+                ctx,
+            )
+        assert result["success"] is False, "Cross-family correct_event must return success=False"
+        assert len(ctx.mutations) == 0, "No mutation must be recorded for a failed cross-family attempt"
+
+        # Verify FAM_B event was NOT mutated
+        admin2 = await _make_conn()
+        row = await admin2.fetchrow(
+            "SELECT parsed_data FROM events WHERE event_id = $1", uuid.UUID(fam_b_event_id)
+        )
+        import json as _json
+        parsed = row["parsed_data"]
+        if isinstance(parsed, str):
+            parsed = _json.loads(parsed)
+        assert float(parsed.get("volume_oz", 0)) == 3.0, "Family B's event must be unchanged"
+        await admin2.close()
+    finally:
+        cleanup = await _make_conn()
+        await cleanup.execute("DELETE FROM events WHERE event_id = $1", uuid.UUID(fam_b_event_id))
+        await cleanup.close()
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# delete_event
+# ---------------------------------------------------------------------------
+
+async def test_delete_event_removes_own_event():
+    """delete_event removes the event and populates ctx.mutations."""
+    from api.agent import ToolContext
+    from tools.log_event import handle_log_event
+    from tools.delete_event import handle_delete_event
+
+    conn = await _make_conn()
+    written_id = None
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            r = await handle_log_event(
+                {"event_type": "diaper", "occurred_at_local": "11:00", "diaper_type": "dirty"},
+                ctx,
+            )
+            written_id = r["event_id"]
+            del_result = await handle_delete_event({"event_id": written_id}, ctx)
+            assert del_result["success"] is True
+            written_id = None  # deleted inside tx — no cleanup needed
+
+        assert len(ctx.mutations) == 1
+        assert ctx.mutations[0]["type"] == "delete"
+    finally:
+        if written_id:
+            conn2 = await _make_conn()
+            await conn2.execute("DELETE FROM events WHERE event_id = $1", uuid.UUID(written_id))
+            await conn2.close()
+        await conn.close()
+
+
+async def test_delete_event_other_family_returns_none():
+    """
+    Adversarial headline test (DoD): delete_event with another family's event_id
+    returns success=False and leaves the row intact. This is the test that backs
+    the claim "a compromised agent cannot delete another family's data."
+    """
+    from api.agent import ToolContext
+    from tools.delete_event import handle_delete_event
+
+    admin = await _make_conn()
+    fam_b_event_id = str(uuid.uuid4())
+    from datetime import timezone as _tz
+    now = datetime.now(_tz.utc)
+    await admin.execute(
+        """
+        INSERT INTO events (event_id, family_id, logged_by_member_id,
+                            event_type, event_timestamp, parsed_data, created_at)
+        VALUES ($1, $2, $3, 'diaper', $4, '{"diaper_type":"wet"}'::jsonb, $4)
+        """,
+        uuid.UUID(fam_b_event_id), uuid.UUID(FAM_B), uuid.UUID(MEM_B), now,
+    )
+    await admin.close()
+
+    conn = await _make_conn()
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            result = await handle_delete_event({"event_id": fam_b_event_id}, ctx)
+        assert result["success"] is False, "Cross-family delete_event must return success=False"
+        assert len(ctx.mutations) == 0
+
+        # Verify FAM_B event survived
+        admin2 = await _make_conn()
+        row = await admin2.fetchrow(
+            "SELECT event_id FROM events WHERE event_id = $1", uuid.UUID(fam_b_event_id)
+        )
+        assert row is not None, "Family B's event must survive a cross-family delete attempt"
+        await admin2.close()
+    finally:
+        cleanup = await _make_conn()
+        await cleanup.execute("DELETE FROM events WHERE event_id = $1", uuid.UUID(fam_b_event_id))
+        await cleanup.close()
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# get_daily_summary
+# ---------------------------------------------------------------------------
+
+async def test_get_daily_summary_returns_text():
+    """get_daily_summary returns a non-empty summary string for the current day."""
+    from api.agent import ToolContext
+    from tools.get_daily_summary import handle_get_daily_summary
+
+    conn = await _make_conn()
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            result = await handle_get_daily_summary({}, ctx)
+
+        assert result["success"] is True
+        assert "summary" in result
+        assert len(result["summary"]) > 0
+        assert "feeds" in result
+        assert "sleep_sessions" in result
+    finally:
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# propose_memory
+# ---------------------------------------------------------------------------
+
+async def test_propose_memory_creates_pending_row():
+    """propose_memory writes a pending_memories row and populates ctx.pending_proposals."""
+    from api.agent import ToolContext
+    from tools.propose_memory import handle_propose_memory
+
+    conn = await _make_conn()
+    pending_id = None
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            result = await handle_propose_memory(
+                {"section": "baby_patterns", "text": "Prefers the left side for nursing in the morning"},
+                ctx,
+            )
+            assert result["success"] is True
+            pending_id = result["pending_id"]
+
+        assert len(ctx.pending_proposals) == 1
+        assert ctx.pending_proposals[0]["pending_id"] == pending_id
+
+        # Verify the row exists in pending_memories (as admin, outside RLS tx)
+        admin = await _make_conn()
+        row = await admin.fetchrow(
+            "SELECT section, proposed_text, status FROM pending_memories WHERE pending_id = $1",
+            uuid.UUID(pending_id),
+        )
+        assert row is not None, "pending_memories row must exist"
+        assert row["section"] == "baby_patterns"
+        assert row["status"] == "pending"
+        await admin.close()
+    finally:
+        if pending_id:
+            cleanup = await _make_conn()
+            await cleanup.execute(
+                "DELETE FROM pending_memories WHERE pending_id = $1", uuid.UUID(pending_id)
+            )
+            await cleanup.close()
+        await conn.close()
+
+
+async def test_propose_memory_invalid_section_rejected():
+    """propose_memory rejects unknown sections without writing to the DB."""
+    from api.agent import ToolContext
+    from tools.propose_memory import handle_propose_memory
+
+    conn = await _make_conn()
+    try:
+        async with conn.transaction():
+            await _set_rls(conn, FAM_A)
+            ctx = ToolContext(conn=conn, family_id=FAM_A, member_id=MEM_A,
+                              tz_name="America/Denver", baby_name="TestBaby")
+            result = await handle_propose_memory(
+                {"section": "hacked_section", "text": "injection attempt"},
+                ctx,
+            )
+        assert result["success"] is False
+        assert len(ctx.pending_proposals) == 0
+    finally:
         await conn.close()
