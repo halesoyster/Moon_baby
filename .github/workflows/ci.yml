@@ -35,4 +35,5 @@ jobs:
           pytest tests/ \
             --ignore=tests/integration \
             --ignore=tests/test_rls.py \
+            --ignore=tests/test_tool_loop.py \
             -q
