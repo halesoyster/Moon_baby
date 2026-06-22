@@ -1,43 +1,33 @@
 """
-moon_baby — Emergency red-flag escalation (agentic migration, Sprint 0).
+moon_baby — Emergency red-flag escalation loader
 
-DATA, not scattered prose: this module is the single place that defines what counts as
-an emergency and how the agent should escalate. Retuning escalation = edit here only,
-no other code changes. agent/system_prompt.py renders emergency_instruction(...) into a
-dedicated section so the agent routes genuine emergencies to emergency care FIRST.
+Thin loader: reads agent/red_flags.yaml and exposes the same API as before.
+All tunable copy lives in the YAML file — edit there, not here.
 
-Design intent: fire ONLY on real red flags — never on ordinary "is this normal?"
-questions (those get full, warm guidance). Tuned against tests/golden/transcripts.yaml.
-
-⚠️ v0 is NOT clinically reviewed — finalize and get a clinician's eyes before any
-external (Alpha) user. Bump VERSION and add a REVIEW_HISTORY line on every change.
+⚠️  red_flags.yaml is NOT clinically reviewed (v0). See that file for review history.
 """
 
 from __future__ import annotations
 
-VERSION = 0
-REVIEW_HISTORY = [
-    "v0 (2026-06-20) — initial draft, NOT clinically reviewed.",
-]
+import os
+from pathlib import Path
 
-# Calm, action-first line the agent leads with on a red-flag match.
-ESCALATION_MESSAGE = (
-    "This may be an emergency. Please call your pediatrician or 911 / your local "
-    "emergency number right now."
-)
+import yaml
 
-# Representative red-flag signals (infant context). Reviewer: confirm/adjust. The model
-# recognizes these and close variants; an exhaustive keyword matcher is a later concern.
-RED_FLAG_EXAMPLES = [
-    "not breathing or gasping",
-    "turning blue or grey",
-    "unresponsive, limp, or won't wake",
-    "a seizure or convulsions",
-    "choking",
-    "a fever in a baby under three months old",
-    "signs of severe dehydration (no wet diapers, sunken soft spot, no tears)",
-    "a hard fall or head injury with concerning symptoms",
-]
+_YAML_PATH = Path(__file__).parent / "red_flags.yaml"
+
+
+def _load() -> dict:
+    with open(_YAML_PATH, "r") as f:
+        return yaml.safe_load(f)
+
+
+_data = _load()
+
+VERSION = _data.get("version", 0)
+REVIEW_HISTORY: list[str] = _data.get("review_history", [])
+ESCALATION_MESSAGE: str = _data.get("escalation_message", "").strip()
+RED_FLAG_EXAMPLES: list[str] = _data.get("red_flags", [])
 
 
 def emergency_instruction(member_name: str, baby_name: str) -> str:
