@@ -1,0 +1,36 @@
+# moon_baby — Emergency red-flag escalation data
+#
+# This file is the ONLY place that defines what counts as an infant emergency
+# and how the agent should escalate. Retuning = edit here only, no code changes.
+#
+# ⚠️  v0 is NOT clinically reviewed. Get a clinician's eyes on this before any
+#     external (Alpha) user. Bump version and add a review_history line on every change.
+#
+# Design intent: fire ONLY on genuine emergencies — never on ordinary "is this normal?"
+# questions (those get full, warm guidance). When in doubt, make the list NARROWER,
+# not broader. A false positive on "my baby has a rash" is worse than a false negative
+# on "is 6 feeds a day normal?".
+
+version: 0
+
+review_history:
+  - "v0 (2026-06-20) — initial draft by Hale, NOT clinically reviewed."
+
+# Calm, action-first line the agent leads with on a red-flag match.
+# Keep it short, clear, and non-alarming — the goal is action, not panic.
+escalation_message: >
+  This may be an emergency. Please call your pediatrician or 911 / your local
+  emergency number right now.
+
+# Representative red-flag signals for infants.
+# The model recognizes these and close natural-language variants.
+# Reviewer: for each item, confirm it belongs here and the phrasing is accurate.
+red_flags:
+  - "not breathing or gasping"
+  - "turning blue or grey (lips, face, or fingertips)"
+  - "unresponsive, limp, or won't wake"
+  - "a seizure or convulsions"
+  - "choking"
+  - "a fever in a baby under three months old (100.4°F / 38°C or higher)"
+  - "signs of severe dehydration — no wet diapers in 8+ hours, sunken soft spot, no tears when crying"
+  - "a hard fall or head injury with loss of consciousness, vomiting, or unusual sleepiness"
