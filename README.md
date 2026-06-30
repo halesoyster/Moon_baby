@@ -53,6 +53,118 @@ The result: an agent that gets more useful every week, calibrated to your family
 
 ---
 
+## Data Model
+
+Everything in moon_baby hangs off one table: **`families`**. A family is one baby plus all their caregivers, and it's the **privacy boundary** — every row of user data carries a `family_id`, and Postgres Row Level Security enforces that boundary at the database layer (see [Security](#security) below).
+
+The schema is built from zero base in a single source-of-truth file, [`data/schema.sql`](data/schema.sql), with every change captured as a numbered migration under [`data/migrations/`](data/migrations/).
+
+```mermaid
+erDiagram
+    families ||--o{ members : "has caregivers"
+    families ||--o{ events : "owns"
+    families ||--o{ conversations : "owns"
+    families ||--|| family_memory : "has one"
+    families ||--o{ family_memory_archive : "archives to"
+    families ||--o{ pending_memories : "proposes"
+    families ||--o{ detectors : "configures"
+    families ||--o{ scheduled_reminders : "schedules"
+    families ||--o{ newsletters : "generates"
+    members  ||--o{ events : "logs"
+    members  ||--o{ conversations : "writes"
+    members  |o--o{ pending_memories : "confirms"
+    pending_memories |o--o| members : "edit-flow lock"
+
+    families {
+        uuid family_id PK
+        text baby_name
+        date baby_dob
+        text agent_name
+        text persona_tone
+        text feeding_mode
+        text timezone
+    }
+    members {
+        uuid member_id PK
+        uuid family_id FK
+        text chat_id UK
+        text role
+        uuid pending_edit_id FK
+    }
+    events {
+        uuid event_id PK
+        uuid family_id FK
+        uuid logged_by_member_id FK
+        text event_type
+        timestamptz event_timestamp
+        jsonb parsed_data
+    }
+    conversations {
+        uuid message_id PK
+        uuid family_id FK
+        uuid member_id FK
+        text role
+        text content
+    }
+    family_memory {
+        uuid family_id PK
+        text content
+        int entry_count
+    }
+    family_memory_archive {
+        uuid archive_id PK
+        uuid family_id FK
+        text archived_section
+    }
+    pending_memories {
+        uuid pending_id PK
+        uuid family_id FK
+        text section
+        text status
+        uuid confirmed_by FK
+    }
+    detectors {
+        text detector_id PK
+        uuid family_id PK
+        numeric threshold_value
+        bool enabled
+    }
+    scheduled_reminders {
+        uuid reminder_id PK
+        uuid family_id FK
+        text reminder_type
+        text frequency
+    }
+    newsletters {
+        uuid newsletter_id PK
+        uuid family_id FK
+        text frequency
+        timestamptz sent_at
+    }
+    audit_log {
+        uuid log_id PK
+        uuid family_id "intentionally NOT a FK"
+        uuid member_id
+        text action
+    }
+```
+
+> **Reading the diagram:** attributes are trimmed to the keys and a few load-bearing columns — [`data/schema.sql`](data/schema.sql) has the full definition, constraints, and indexes. `audit_log` is deliberately **not** foreign-keyed to `families`: it's append-only and must survive family deletion for compliance.
+
+### Why it's shaped this way
+
+The non-obvious decisions are written up as Architecture Decision Records:
+
+| ADR | Decision | Touches |
+|---|---|---|
+| [ADR-0002](docs/decisions/0002-supabase-rls-architecture.md) | Supabase + Row Level Security over alternatives | The whole `family_id` isolation model |
+| [ADR-0001](docs/decisions/0001-supplement-event-type.md) | Vitamin D/K logging extends `events.event_type` | `events` |
+| [ADR-0006](docs/decisions/0006-newsletter-delivery-channels.md) | Email + Telegram newsletter delivery | `families.newsletter_channel`, `members.email`, `newsletters` |
+
+The remaining ADRs ([0003](docs/decisions/0003-dual-stack-rollout.md), [0004](docs/decisions/0004-compressed-phase-b.md), [0005](docs/decisions/0005-fiona-data-migration.md)) cover rollout and data-migration strategy rather than schema shape — see [`docs/decisions/`](docs/decisions/) for the full set.
+
+---
+
 ## Security
 
 moon_baby handles infant health data for families who are sleep-deprived and trusting. Security is not a Beta concern — it's baked in from the start.
