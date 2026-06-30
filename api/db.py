@@ -34,11 +34,21 @@ _pool: asyncpg.Pool | None = None
 
 
 async def init_pool() -> None:
+    """
+    Initialise the asyncpg pool over a *verified* TLS connection.
+
+    The Supabase session pooler presents a publicly-trusted certificate, so the
+    default SSL context — which checks the hostname and validates the chain
+    against the system CA bundle — connects cleanly. This closes the MITM gap
+    left by the previous CERT_NONE context (encrypted but unauthenticated).
+
+    If SUPABASE_DB_URL is ever pointed at an endpoint whose cert is not publicly
+    trusted, supply Supabase's root CA via ctx.load_verify_locations() rather
+    than weakening verification.
+    """
     global _pool
     import ssl
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
     _pool = await asyncpg.create_pool(SUPABASE_DB_URL, min_size=2, max_size=10, ssl=ctx)
 
 
